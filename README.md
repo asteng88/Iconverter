@@ -227,3 +227,28 @@ uv run pytest -v
 ## 10. License
 
 Released under the **[MIT License](./LICENSE)**. Copyright © 2026 Andrew Thomas (`asteng88`).
+
+<!-- ezinstall:start -->
+## Install
+
+**Linux & macOS:**
+```sh
+curl -fsSL https://raw.githubusercontent.com/asteng88/Iconverter/main/install.sh | sh
+```
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/asteng88/Iconverter/main/install.ps1 | iex
+```
+
+### Uninstall
+
+- **Windows:** Settings › Apps › Installed apps › **iconverter**, or:
+  ```powershell
+  $env:ICONVERTER_UNINSTALL = '1'; irm https://raw.githubusercontent.com/asteng88/Iconverter/main/install.ps1 | iex
+  ```
+- **Linux & macOS:**
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/asteng88/Iconverter/main/install.sh | sh -s -- --uninstall
+  ```
+<!-- ezinstall:end -->
