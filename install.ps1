@@ -179,6 +179,13 @@ function Show-Intro {
     $pal['2'] = @(32, 11, 46); $pal['3'] = @(12, 19, 53); $pal['4'] = @(12, 18, 40)
     $pal['5'] = @(10, 16, 34); $pal['6'] = @(10, 10, 58); $pal['7'] = @(9, 12, 40)
     $pal['8'] = @(5, 8, 21); $pal['9'] = @(2, 1, 9)
+    $palFg = New-Object 'Collections.Generic.Dictionary[string, string]'
+    $palBg = New-Object 'Collections.Generic.Dictionary[string, string]'
+    foreach ($pk in $pal.Keys) {
+        $pv = $pal[$pk]
+        $palFg[$pk] = "$E[38;2;$($pv[0]);$($pv[1]);$($pv[2])m"
+        $palBg[$pk] = "$E[48;2;$($pv[0]);$($pv[1]);$($pv[2])m"
+    }
     $icon = @(
         '.......qpqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpqq.......',
         '.....pkpuFRTTTRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRTTVRFupkp.....',
@@ -298,12 +305,9 @@ function Show-Intro {
     $denomY = [math]::Max(1.0, [double]($ih - 1))
     $denomX = [math]::Max(1.0, [double]($iw - 1))
     $colDelay = @(for ($x = 0; $x -lt $iw; $x++) { $rng.NextDouble() * 8.0 })
-    $fwC = @(
-        @($iw * 0.28, $ih * 0.30, 1.0),
-        @($iw * 0.72, $ih * 0.32, 4.5),
-        @($iw * 0.32, $ih * 0.72, 8.0),
-        @($iw * 0.70, $ih * 0.68, 11.0)
-    )
+    $fwX = @(($iw * 0.28), ($iw * 0.72), ($iw * 0.32), ($iw * 0.70))
+    $fwY = @(($ih * 0.30), ($ih * 0.32), ($ih * 0.72), ($ih * 0.68))
+    $fwT = @(1.0, 4.5, 8.0, 11.0)
     for ($y = 0; $y -lt $ih; $y++) {
         for ($x = 0; $x -lt $iw; $x++) {
             $c = [string]$icon[$y][$x]
@@ -324,8 +328,8 @@ function Show-Intro {
                 'beams'     { $hb = [math]::Abs($y - ($x * $ih / [math]::Max(1.0, [double]$iw))) * 0.35 + ($x / $denomX) * 11.0; $vb = ($y / $denomY) * 12.0 + 2.0; $d = [math]::Min($hb, $vb) }
                 'fireworks' {
                     $d = 99.0
-                    foreach ($fw in $fwC) {
-                        $fd = $fw[2] + [math]::Sqrt(($x - $fw[0]) * ($x - $fw[0]) + ($y - $fw[1]) * ($y - $fw[1])) * 0.75
+                    for ($fi = 0; $fi -lt 4; $fi++) {
+                        $fd = $fwT[$fi] + [math]::Sqrt(($x - $fwX[$fi]) * ($x - $fwX[$fi]) + ($y - $fwY[$fi]) * ($y - $fwY[$fi])) * 0.75
                         if ($fd -lt $d) { $d = $fd }
                     }
                 }
@@ -343,7 +347,8 @@ function Show-Intro {
         }
     }
     function Get-Clamp([double]$V) { if ($V -lt 0.0) { return 0.0 }; if ($V -gt 1.0) { return 1.0 }; return $V }
-    function Get-Pixel([int]$X, [int]$Y, [int]$F) {
+    # Fast path: settled pixel emits pre-cached ANSI escape directly (no Get-Rgb/array overhead)
+    function Get-PixelEsc([int]$X, [int]$Y, [int]$F, [int]$Layer) {
         if ($Y -ge $ih) { return $null }
         $sx = $X; $sy = $Y
         if ($anim -eq 'slide' -and $F -lt $last) {
@@ -367,11 +372,27 @@ function Show-Intro {
         if ($sx -lt 0 -or $sx -ge $iw -or $sy -lt 0 -or $sy -ge $ih) { return $null }
         $c = [string]$icon[$sy][$sx]
         if ($c -eq '.' -or -not $pal.ContainsKey($c)) { return $null }
-        $r, $g, $b = $pal[$c]
         $d = $due[$sx, $sy]
 
+        # Instant fast path for settled pixels (avoids Get-Rgb/Get-Mix on ~85% of pixels!)
+        if ($F -ge $d) {
+            $a = $F - $d
+            $settled = $true
+            if ($anim -eq 'spotlights' -and $F -lt $last - 2) { $settled = $false }
+            elseif ($anim -eq 'burn' -and $a -lt 5.5) { $settled = $false }
+            elseif ($anim -eq 'synthgrid' -and $a -lt 3.0) { $settled = $false }
+            elseif ($anim -eq 'vhstape' -and $F -lt 23) { $settled = $false }
+            elseif ($anim -eq 'blackhole' -and $F -lt 12) { $settled = $false }
+            elseif ($anim -eq 'pirate' -and $lit[$sx, $sy] -and $F -lt 17) { $settled = $false }
+            elseif ($a -lt 2.2 -and $anim -ne 'slice' -and $anim -ne 'slide') { $settled = $false }
+            if ($settled) {
+                if ($Layer -eq 48) { return $palBg[$c] }
+                return $palFg[$c]
+            }
+        }
+
+        $r, $g, $b = $pal[$c]
         if ($anim -eq 'spotlights') {
-            if ($F -ge $last - 2) { return , @($r, $g, $b) }
             $s1x = $cx + [math]::Cos($F * 0.28) * $iw * 0.42
             $s1y = $cy + [math]::Sin($F * 0.35) * $ih * 0.38
             $s2x = $cx + [math]::Cos($F * 0.24 + 3.14) * $iw * 0.42
@@ -382,59 +403,58 @@ function Show-Intro {
             $gl = [math]::Max((Get-Clamp (1.0 - $d1 / $rad)), (Get-Clamp (1.0 - $d2 / $rad)))
             $fl = Get-Clamp (($F - 18.0) / 8.0)
             $m = [math]::Max(0.16, [math]::Min(1.0, 0.16 + $gl * 0.95 + $fl))
-            return , @($r * $m, $g * $m, $b * $m)
+            return Get-Rgb ($r * $m) ($g * $m) ($b * $m) $Layer
         }
         if ($anim -eq 'decrypt' -and $F -lt $d) {
             if ($F -lt 2) { return $null }
             $hv = ($X * 73 + $Y * 137 + $F * 29) % 11
-            if ($hv -lt 4) { return , @($script:AccentRgb[0] * 0.45, $script:AccentRgb[1] * 0.45, $script:AccentRgb[2] * 0.45) }
-            if ($hv -lt 7) { return , @($script:HighlightRgb[0], $script:HighlightRgb[1], $script:HighlightRgb[2]) }
+            if ($hv -lt 4) { return Get-Rgb ($script:AccentRgb[0] * 0.45) ($script:AccentRgb[1] * 0.45) ($script:AccentRgb[2] * 0.45) $Layer }
+            if ($hv -lt 7) { return Get-Rgb $script:HighlightRgb[0] $script:HighlightRgb[1] $script:HighlightRgb[2] $Layer }
             return $null
         }
         if ($anim -eq 'matrix' -and $F -lt $d) {
             $lead = $d - $F
             if ($lead -gt 0.0 -and $lead -le 3.5) {
-                if ($lead -lt 1.2) { return , @(200, 255, 210) }
-                return , @(40, 210, 100)
+                if ($lead -lt 1.2) { return Get-Rgb 200 255 210 $Layer }
+                return Get-Rgb 40 210 100 $Layer
             }
             return $null
         }
         if ($anim -eq 'blackhole' -and $F -lt 12) {
             $k = (Get-Clamp ($F / 11.0)) * 0.75
-            return , @((Get-Mix $r $script:HighlightRgb[0] $k), (Get-Mix $g $script:HighlightRgb[1] $k), (Get-Mix $b $script:HighlightRgb[2] $k))
+            return Get-Rgb (Get-Mix $r $script:HighlightRgb[0] $k) (Get-Mix $g $script:HighlightRgb[1] $k) (Get-Mix $b $script:HighlightRgb[2] $k) $Layer
         }
         if ($F -lt $d) { return $null }
 
         $a = $F - $d
         if ($anim -eq 'burn' -and $a -lt 5.5) {
-            if ($a -lt 1.3) { return , @(255, 248, 210) }
-            if ($a -lt 2.8) { $k = ($a - 1.3) / 1.5; return , @((Get-Mix 255 250 $k), (Get-Mix 210 110 $k), (Get-Mix 50 20 $k)) }
-            $k = ($a - 2.8) / 2.7; return , @((Get-Mix 220 $r $k), (Get-Mix 55 $g $k), (Get-Mix 20 $b $k))
+            if ($a -lt 1.3) { return Get-Rgb 255 248 210 $Layer }
+            if ($a -lt 2.8) { $k = ($a - 1.3) / 1.5; return Get-Rgb (Get-Mix 255 250 $k) (Get-Mix 210 110 $k) (Get-Mix 50 20 $k) $Layer }
+            $k = ($a - 2.8) / 2.7; return Get-Rgb (Get-Mix 220 $r $k) (Get-Mix 55 $g $k) (Get-Mix 20 $b $k) $Layer
         }
         if ($anim -eq 'laseretch' -and $a -lt 2.2) {
-            $k = 1.0 - $a / 2.2; return , @((Get-Mix $r 255 $k), (Get-Mix $g 255 $k), (Get-Mix $b 255 $k))
+            $k = 1.0 - $a / 2.2; return Get-Rgb (Get-Mix $r 255 $k) (Get-Mix $g 255 $k) (Get-Mix $b 255 $k) $Layer
         }
         if ($anim -eq 'synthgrid' -and $a -lt 3.0) {
             $k = 1.0 - $a / 3.0
-            if ($sx % 4 -eq 0 -or $sy % 4 -eq 0) { return , @((Get-Mix $r 50 $k), (Get-Mix $g 240 $k), (Get-Mix $b 255 $k)) }
-            return , @((Get-Mix $r 255 ($k * 0.8)), (Get-Mix $g 70 ($k * 0.8)), (Get-Mix $b 210 ($k * 0.8)))
+            if ($sx % 4 -eq 0 -or $sy % 4 -eq 0) { return Get-Rgb (Get-Mix $r 50 $k) (Get-Mix $g 240 $k) (Get-Mix $b 255 $k) $Layer }
+            return Get-Rgb (Get-Mix $r 255 ($k * 0.8)) (Get-Mix $g 70 ($k * 0.8)) (Get-Mix $b 210 ($k * 0.8)) $Layer
         }
         if ($anim -eq 'vhstape' -and $F -lt 23) {
-            if (($Y + $F) % 7 -eq 0) { return , @((Get-Mix $r 255 0.5), (Get-Mix $g 70 0.5), (Get-Mix $b 220 0.5)) }
-            if (($Y + $F) % 11 -eq 0) { return , @((Get-Mix $r 60 0.5), (Get-Mix $g 240 0.5), (Get-Mix $b 255 0.5)) }
-            return , @($r, $g, $b)
+            if (($Y + $F) % 7 -eq 0) { return Get-Rgb (Get-Mix $r 255 0.5) (Get-Mix $g 70 0.5) (Get-Mix $b 220 0.5) $Layer }
+            if (($Y + $F) % 11 -eq 0) { return Get-Rgb (Get-Mix $r 60 0.5) (Get-Mix $g 240 0.5) (Get-Mix $b 255 0.5) $Layer }
+            if ($Layer -eq 48) { return $palBg[$c] }
+            return $palFg[$c]
         }
         if ($anim -eq 'pirate' -and $lit[$sx, $sy]) {
             $k = Get-Clamp (($F - 9.0) / 8.0)
-            $r = Get-Mix 255.0 $r $k
-            $g = Get-Mix 215.0 $g $k
-            $b = Get-Mix 70.0 $b $k
+            $r = Get-Mix 255.0 $r $k; $g = Get-Mix 215.0 $g $k; $b = Get-Mix 70.0 $b $k
         }
         if ($a -lt 2.2 -and $anim -ne 'slice' -and $anim -ne 'slide') {
             $k = 0.72 * (1.0 - $a / 2.2)
             $r = Get-Mix $r 255 $k; $g = Get-Mix $g 255 $k; $b = Get-Mix $b 255 $k
         }
-        return , @($r, $g, $b)
+        return Get-Rgb $r $g $b $Layer
     }
     function Get-Typed([string]$Text, [int]$F, [int]$Start) {
         $n = $Text.Length
@@ -551,14 +571,14 @@ function Show-Intro {
         for ($r = 0; $r -lt $rows; $r++) {
             [void]$out.Append("`r  ")
             for ($x = 0; $x -lt $iw; $x++) {
-                $t = Get-Pixel $x (2 * $r) $f
-                $b = Get-Pixel $x (2 * $r + 1) $f
+                $t = Get-PixelEsc $x (2 * $r) $f 38
+                $b = Get-PixelEsc $x (2 * $r + 1) $f 48
                 if ($t -and $b) {
-                    [void]$out.Append((Get-Rgb $t[0] $t[1] $t[2]) + (Get-Rgb $b[0] $b[1] $b[2] 48) + $upper + $Reset)
+                    [void]$out.Append($t + $b + $upper + $Reset)
                 } elseif ($t) {
-                    [void]$out.Append((Get-Rgb $t[0] $t[1] $t[2]) + $upper + $Reset)
+                    [void]$out.Append($t + $upper + $Reset)
                 } elseif ($b) {
-                    [void]$out.Append((Get-Rgb $b[0] $b[1] $b[2]) + $lower + $Reset)
+                    [void]$out.Append((Get-PixelEsc $x (2 * $r + 1) $f 38) + $lower + $Reset)
                 } else {
                     [void]$out.Append(' ')
                 }
