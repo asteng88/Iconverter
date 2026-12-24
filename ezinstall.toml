@@ -13,9 +13,9 @@ categories = ["Graphics"]
 
 [brand]
 theme = "indigo"
-animation = "fireworks"
+animation = "pirate"
 icon = "icons/Icon_generator.ico"
-icon_size = 64
+icon_size = 48
 icon_colors = 62
 wordmark = "iconverter"
 

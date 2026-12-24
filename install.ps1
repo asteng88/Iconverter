@@ -32,7 +32,7 @@ param(
     [string]$InstallDir = $env:ICONVERTER_INSTALL_DIR,
     [string]$Asset = $env:ICONVERTER_ASSET,
     [string]$AppType = $(if ($env:ICONVERTER_APP_TYPE) { $env:ICONVERTER_APP_TYPE } else { 'desktop' }),
-    [string]$Animation = $(if ($env:ICONVERTER_ANIMATION) { $env:ICONVERTER_ANIMATION } else { 'fireworks' }),
+    [string]$Animation = $(if ($env:ICONVERTER_ANIMATION) { $env:ICONVERTER_ANIMATION } else { 'pirate' }),
     [string]$ApiBaseUrl = $(if ($env:ICONVERTER_API_BASE_URL) { $env:ICONVERTER_API_BASE_URL } else { 'https://api.github.com' }),
     [string]$UninstallRegBase = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
     [string]$StartMenuDir = '',
@@ -163,27 +163,27 @@ function Show-Header {
 
 function Show-Intro {
     $pal = New-Object 'Collections.Generic.Dictionary[string, object]'
-    $pal['a'] = @(252, 242, 227); $pal['b'] = @(209, 239, 251); $pal['c'] = @(233, 209, 206)
-    $pal['d'] = @(156, 232, 248); $pal['e'] = @(228, 187, 198); $pal['f'] = @(105, 233, 247)
-    $pal['g'] = @(241, 161, 176); $pal['h'] = @(144, 193, 236); $pal['i'] = @(171, 160, 211)
-    $pal['j'] = @(91, 192, 231); $pal['k'] = @(117, 169, 231); $pal['l'] = @(210, 122, 224)
-    $pal['m'] = @(223, 121, 158); $pal['n'] = @(111, 153, 234); $pal['o'] = @(80, 163, 226)
-    $pal['p'] = @(95, 148, 249); $pal['q'] = @(95, 145, 254); $pal['r'] = @(148, 123, 200)
-    $pal['s'] = @(86, 144, 245); $pal['t'] = @(222, 86, 180); $pal['u'] = @(82, 137, 227)
-    $pal['v'] = @(112, 123, 200); $pal['w'] = @(174, 81, 176); $pal['x'] = @(123, 93, 176)
-    $pal['y'] = @(68, 117, 195); $pal['z'] = @(129, 71, 173); $pal['A'] = @(76, 94, 171)
-    $pal['B'] = @(48, 95, 168); $pal['C'] = @(74, 74, 183); $pal['D'] = @(135, 46, 157)
-    $pal['E'] = @(68, 70, 118); $pal['F'] = @(37, 72, 137); $pal['G'] = @(82, 40, 119)
-    $pal['H'] = @(34, 62, 112); $pal['I'] = @(50, 52, 113); $pal['J'] = @(64, 47, 99)
-    $pal['K'] = @(33, 56, 110); $pal['L'] = @(31, 51, 95); $pal['M'] = @(49, 43, 75)
-    $pal['N'] = @(30, 51, 83); $pal['O'] = @(65, 28, 93); $pal['P'] = @(19, 49, 91)
-    $pal['Q'] = @(29, 45, 76); $pal['R'] = @(28, 40, 89); $pal['S'] = @(31, 37, 70)
-    $pal['T'] = @(16, 40, 81); $pal['U'] = @(48, 25, 63); $pal['V'] = @(16, 34, 81)
-    $pal['W'] = @(20, 33, 58); $pal['X'] = @(31, 26, 61); $pal['Y'] = @(16, 26, 54)
-    $pal['Z'] = @(11, 25, 72); $pal['0'] = @(16, 24, 45); $pal['1'] = @(13, 23, 45)
-    $pal['2'] = @(32, 11, 46); $pal['3'] = @(12, 19, 53); $pal['4'] = @(12, 18, 40)
-    $pal['5'] = @(10, 16, 34); $pal['6'] = @(10, 10, 58); $pal['7'] = @(9, 12, 40)
-    $pal['8'] = @(5, 8, 21); $pal['9'] = @(2, 1, 9)
+    $pal['a'] = @(248, 243, 236); $pal['b'] = @(203, 238, 250); $pal['c'] = @(238, 208, 200)
+    $pal['d'] = @(157, 236, 250); $pal['e'] = @(226, 186, 197); $pal['f'] = @(107, 232, 246)
+    $pal['g'] = @(242, 156, 168); $pal['h'] = @(146, 191, 236); $pal['i'] = @(190, 151, 213)
+    $pal['j'] = @(92, 190, 226); $pal['k'] = @(127, 168, 231); $pal['l'] = @(231, 118, 184)
+    $pal['m'] = @(136, 146, 214); $pal['n'] = @(100, 157, 242); $pal['o'] = @(172, 116, 194)
+    $pal['p'] = @(73, 160, 219); $pal['q'] = @(214, 88, 170); $pal['r'] = @(91, 135, 245)
+    $pal['s'] = @(90, 130, 255); $pal['t'] = @(85, 130, 255); $pal['u'] = @(77, 135, 229)
+    $pal['v'] = @(74, 130, 231); $pal['w'] = @(111, 118, 192); $pal['x'] = @(162, 82, 183)
+    $pal['y'] = @(113, 99, 174); $pal['z'] = @(71, 109, 188); $pal['A'] = @(160, 52, 169)
+    $pal['B'] = @(112, 76, 168); $pal['C'] = @(48, 108, 170); $pal['D'] = @(65, 86, 165)
+    $pal['E'] = @(69, 69, 141); $pal['F'] = @(38, 83, 142); $pal['G'] = @(106, 42, 139)
+    $pal['H'] = @(74, 49, 123); $pal['I'] = @(31, 68, 133); $pal['J'] = @(55, 49, 117)
+    $pal['K'] = @(29, 56, 111); $pal['L'] = @(76, 31, 98); $pal['M'] = @(31, 53, 90)
+    $pal['N'] = @(53, 41, 68); $pal['O'] = @(29, 49, 78); $pal['P'] = @(17, 47, 90)
+    $pal['Q'] = @(52, 32, 68); $pal['R'] = @(27, 42, 69); $pal['S'] = @(31, 36, 78)
+    $pal['T'] = @(31, 35, 58); $pal['U'] = @(17, 35, 66); $pal['V'] = @(50, 18, 66)
+    $pal['W'] = @(13, 30, 72); $pal['X'] = @(17, 30, 50); $pal['Y'] = @(33, 20, 52)
+    $pal['Z'] = @(10, 22, 70); $pal['0'] = @(14, 23, 51); $pal['1'] = @(15, 20, 42)
+    $pal['2'] = @(9, 20, 39); $pal['3'] = @(10, 16, 36); $pal['4'] = @(9, 11, 58)
+    $pal['5'] = @(9, 12, 41); $pal['6'] = @(9, 12, 26); $pal['7'] = @(5, 8, 35)
+    $pal['8'] = @(6, 8, 21); $pal['9'] = @(2, 2, 15)
     $palFg = New-Object 'Collections.Generic.Dictionary[string, string]'
     $palBg = New-Object 'Collections.Generic.Dictionary[string, string]'
     foreach ($pk in $pal.Keys) {
@@ -192,70 +192,54 @@ function Show-Intro {
         $palBg[$pk] = "$E[48;2;$($pv[0]);$($pv[1]);$($pv[2])m"
     }
     $icon = @(
-        '.......qpqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpqq.......',
-        '.....pkpuFRTTTRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRTTVRFupkp.....',
-        '....kkA89999999999999999999999999999999999999999999999998Akk....',
-        '...ppY99554444444444111001110YYY10100011111444444444555599Ypp...',
-        '..qp89555555444447441114411YYYYWYY10110111114444444555555598pq..',
-        '..kY9455554444470U701Y1S0BK7YYWYWYWYYY1100100014444445555549Yk..',
-        '.pC9455544445508Ec77WH7MMVYMMQTQWWWWYYWYYYY788704444444555549Cp.',
-        '.q8955554545WH77UMUSY6LZ3WTMSZZZZTTWW4wJ7Y7YNE0801114444455598q.',
-        'qu9455445445YT7SS7RIEiEEELHBykoyHZZTQWZVS38hdcgM70111144445549uq',
-        'qF9444448mD8SJZEExxAEEHHPAddddddddAT3VWNL7WhvPmm7YYY4401444449Fq',
-        'qR9444417OU3XJFdAxxVVZTZkdffffffffddvT63SYHpvEtw8Y482787044449Rq',
-        'qR94441877YMEjvAKW6JNPZodfffjjjjjffdbbvL66WFCzlG5Y8ofcg4704449Rq',
-        'qR91418EN6ZEdoILQQQVNZydffjjjjjjjkhhhdbbiE684YS3W8Ffffag801449Rq',
-        'qR91100HNJevFV6SZJETZFdffjjjjjjjjkkkkhhhbaiE371XS8Fjokil830119Rq',
-        'qR9011SS6xcERJxZSVTTHdffjjjjjjjkkkkkkiihcilllxS6XX2joqlG8Y0009Rq',
-        'qR90SW1NJxAAZGlZQNTTdffoojjjjkkkkkkkkiiixxlllggxU7XBRIS8YYY009Rq',
-        'qR9Y1YSMxrAby7YSQPZjfjoooooooooknkccnirACxxrltmggx22554X7887Y9Rq',
-        'qR83GXZxcxIyPWQNRZkfjouoooohkuouunllivACrxxzzwmmmgE6SXX7Emgm78Rq',
-        'qL83wO6EixLRYVRNZyfjoyuuyyhbbyykuuvvvCCeezxxrzwwmmgMXXW1ltmm78Rq',
-        'qL8W7ZEiirRVQQRZBhpoyuofjfdfdacacnvvecaagzwccwwwDmgx6S8Mz90D88Rq',
-        'qL8WWZmalEHFEm6HhqpyyyffffyyvvecexCACgggelwmwwwwwwmm6XNrGEeG88Rq',
-        'qL8QSTGgcEHoSVLhqqyyyCBfoBdhecCmgCCACrgmmgwwwmmwmwmm62jd6AlX18Lq',
-        'qL5WWSIvhFRIRVnqqCCyyujfBdyKKrgCgggCCmDDDDwlmmmmmmgmZURK0544W8Lq',
-        'qL5ZMEZAhimKZAqvCCCCyfooykVBBKgxmggCCDCzxzgcmmmmmggGVMX5SSWXX8Lq',
-        'qL5WWVFvkcgRVnqCCCCCysppBqvBBrtAmmDCegcgzzmmmmmmggmmOUEAY3XEW5Lq',
-        'qL5SXNfAvrCELkxCCCCCCIFqvCrlltGmmRCrggmggwzzwmmmgmmaaJMESESYS8Rq',
-        'qL5W666TAiriHnCCCCCCyFBqqvCCzztttxzgmOGmgDwwwtmggccbaaXSJgMS38Es',
-        'qL96mgmNFrlvFiqCCCCCAByqrllwwltttDCmwFFmgwwwwtgggcecaaEMMSS7Nmws',
-        'qR1hamemPArlhhivzCCCCBFCCRzllwZGGKwttmgmDwwwwlegceecaaERNN7NeDRs',
-        'qRNfyZxlTKAaabvnirCCCCBKIFKwtGAFIAIVttttODwDteggegecaaJNNZQhC8Nq',
-        'qL8uAyllPEkbbaezujkyFxxFniCEAFCFrlEGGOOGzzDwgmgeggeaacKMRJcnZ8Lq',
-        'qK8ByFIPTBbddbaluojfjyAAxllrrizECzCGGDDDDDwltgemggcackoZNgDSW5Iq',
-        'qK4QQWQHTkbdhdhaahvujdfhliaagxgzIIGDDDDDDDlttgmggcaeukfPmtOWS4Iq',
-        'qK0QQQPHThbdhhhibbbbhhdbaacccrCCxzvzDDDDDlltllmgeacBBkdLIIQQM0Iq',
-        'qK0QQLENHfbddhkninibbbbaagcalrxxCGvzDDDDllwllmgeaeAAEhfRNQQMM0Iq',
-        'qK0NWElTBffbbdhkhnivohbcrhbiilCzCGGGDGDllDtliigaeAEEkffLLNMMQ0Iq',
-        'qK0NQWPTBfofdbdhkkihew2rdflihrllzCGDzxlwGwltieccAmxoyyfLJQJJQ0Iq',
-        'qK0NNENPBfoByjdbdhhrE2AhhcknrCCzllllllwGDllllccxIEkyKyoSLxMXM0Iq',
-        'qK0NNvHPBfyoBByjdhx26kbhnivnnhqCCzlllttDllllccxOEkAHBjNMJEMoN2Iq',
-        'qH0NNQHLHfBHyoBokJ9AbdinvrurrvnkqllllllllmlecxOzkEIBjF3LNSMEM0Iq',
-        'qH0NNLLHZjoHPBfA22AfhkrnrgkjrvrnniilllrrlmecwOzhxIBoH3NNEwSMM0Iq',
-        'qH0NNNLLTTjyyoJ2GoBFynkddhkjknrrrrrvrrrllecwOzirEAoT83NNxwSMM0Iq',
-        'qK0QNNNLP8Tfy22EHyjyFFyjdbdhnnkwrnkrrmllecwOzlxAAu6JxEXSMWSSS2Iq',
-        'qK0NNNNQ3BoJ2GoBPFyjjBKFyjdbhhhkinokirleclOwlxAyy7EbbbcE6SSXS5Iq',
-        'qK0QQNYQooUUJ6TyyFBByooBKFyjdbdhghnnihbawOwlxCAA6vbbbbaaiMXSX5Jq',
-        'qK0QQWBjE8OL7HK6HyBFBByjuFRFujdbdhhhbbalOwlCGxC7rbbbbbbbaaJUM2Jq',
-        'qK0QWyu22IT7vdkvL6FyFFFFBuyKRBuhdbbbblwOwzGOzC7rbhbbbbbaaaEUM2Iq',
-        'qK0QQI2OHTZhbhkunyZVyyKVVPBuCRRFukhilzGwGUOzC66ibbbbbbaaalJMM2Iq',
-        'qK0QQQILNThbdhkvvnn66KBBHPRKyuCRRIIIOGwGOGzG6XXrjbaabaaalmJMM2Jq',
-        'qK0QQNQNNLbdhkknnhn6ZZZFyBKRVFuuCGGDzwOOGwG67XOnnohbaaattmMMM2Jq',
-        'qK4QQQNNNHvihhhhdvAZ66ZZVFyBKRRFAAzzGUODwO22xOOyuuujhilwwUUMM2Jq',
-        'qK5SQQNNLLyFAhbbvFH7Fo6ZZ6RByFKRZVVUUODwU722qGOZBuuuvxwDU8UMM2Jq',
-        'qL5SSQQNLQYEEEvAAE3VLFZZZZZZKyCFRROOODwU2MMUOOJSZKByvzDU22UUU2Jq',
-        'qH5SSSQQQS37QEAAH3LLPVPTVZ3Z66FyCCzzzD222JJUOOJMSZZKEGU22UUUU2Iq',
-        'qB8WWWWYYYWW77SW3KKLLKPPPVZ33Z66RIGO2722UUUOOOJJMSZ63722UUUUU9Bq',
-        'qu9WY14440WWSW1WKHKKKKKLPPTVZ3366777222UUUOOOOJJJMSX342UUUUUU9uq',
-        '.q050451YWWSQNLLLLKKKKKKKPPPVZZ3334222UUUOOOOJJJJJMMXXUUUUUU22q.',
-        '.py9Y00YWWSQQNNLLLLKHKKKKLLPRTVZY332XXUUOOOOOJJJJJMMMMMUUUUU9yp.',
-        '..pQ9WWWWSQQQNNNLLLLLKKKKLLLPRRVSXXXXUMOOOOOOOJJJJMMMMMUUUU9Mp..',
-        '..qp09WWWSQQQQNNNLLLLLLKKLLLLRRRQSSSSMMOOOOOOOJJJMMMMMMUUU92pp..',
-        '...ppQ94WSSQQQNNNNLLLLLLLLLLLLRRRRQMMMMMOJJOJJJJMMMMMMMU29Mpp...',
-        '....ppy098540000WWWWWWSQSSSWWWWWYY0XXXUUUUUUUUUUUU2222892ypp....',
-        '.....pkquBHLKKKHHHHHHHHFHHHHHHHHHIIIIIIIIIIIIIIIIIIIJIAuqkp.....',
-        '.......qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.......'
+        '.....nnststttttttttttttttttttttttttttsstsnn.....',
+        '...nnzS8999999888888888888888888998999998Sznn...',
+        '..nr0999886666666368333333333666666666889990rn..',
+        '..r9933332227711110O20XX0X0000111111233333399r..',
+        '.n0923332337yH7RUNOIXRUUUUXX020058711123333390n.',
+        'nz9233373UU7NN4ZPRX0TT0400U0JH712MN81111333329zn',
+        'nS92331L7RTXZSJyyIMIzjjpCP40ROR9pbeq7000113339Sn',
+        's69222Tq7TNpzoEMOWCdddddddwM70R0kCAl30897713286s',
+        't9621777TCjuIZRO4FdfffjjjfddmM57EBxA67FjgT71169t',
+        't8617MMQydFSUNRZFdfjjjjjjkhdbbmE79ZT30ffbg71168t',
+        't831TOZgwSSSUMWPdfjjjjjjjkkkhhabiE07Y1pniq80068t',
+        't63X0UJwyWxJUWWffjjjjjjkkkkkkiwoieiBV8FDE435538t',
+        't6300JoDdF5RSWjfjppppppppickmDDyxolggL86622XT76t',
+        's61G4EeEKZUM4wfjuvvudhzuumiwDwiBBBxqlgNZT2leg96t',
+        't61TSoiE4RO4CfnvufjfddhccuzieaiAggAAAgg43YB7A86t',
+        't310HaiKFyNIhnvzvffpkmmcgDDycggoqqxqAqg4OkMiB93t',
+        't3XUSohPFWMkszzzzfzkwyixgwzzgAqoxolqqgg4Kn0ES63t',
+        't15NNEhoJWmszzzufnuzPKooggyBGBBxgllgqgqZT6X6X13t',
+        't1XTFpheMKkBDzzzvnzwzwlxgGDegcxxqqqqgggHQEZZLX3t',
+        't1X7KFwmDFsEDDzDKsvBxxAqqIggGggAxqqgggaaHZEy472t',
+        't37yyRFiwDkDDDzzzssoxxqqqElAJqgAxqlcgccai4MN7Nqt',
+        't7jcggPyibhsxDDDFEEJxqJJLJAlllAAAqegcgcaeZM7KiVt',
+        't7pCDlPIbaiskuDDDIzEGGEEyyPAGAGAAlggggcawZWEhJ8t',
+        't6IzEHPhbbaivjjpwDwlooyEwBEJHGAAllgigcaakPHgH2Yt',
+        'tXTSXPKbbhhaakrffhiaaeoBHHGBBAGollilgaeufFqA0TYt',
+        'tXTRMMFbdhhkihbbbaacciyDByyGBGxoqlogceFDdFWORTYt',
+        'tXRUyJCfbbhkkmmhbaiebioBGHGGGxxAliiceEEkfFRNNTTt',
+        'tXRRMWpfpdbhkhhiVydhmmxoxBBxoxGloiccEypCjFNMNTTt',
+        'tTXJDUpfCCpddhGVwhhhmmvBxiilqGxioecHJmFFpSJHKNYt',
+        'tTRMKSCjICCpkVLhdkwmwmknsiilqoioecGHmEFjPROSFNYt',
+        'tXROMMPfFIjDYJphmmimjmommiiioooeaGHiDFpW0OyHTTTt',
+        'tXRMMM4UjpQYFjFIuhddhnmxwmwoooiaGGiwDzZY4WHNRTYt',
+        'tXROMURCDVECPzjpIIpdbhhmmnkooiaBGiyzDZhbbE50TYYt',
+        'tXROXFpHV4ZICFDvpzIIpdbbekkhbaAGoBDISbbbaaeNYYYt',
+        'tXURCzVV4FmIPFCIFvuDPFjdbbbbcAGxHEESbbbbbaaeYNYt',
+        'tXXMJVJWCbhkwKKCFPWDvEZFnhhiGGGVGE7wabbbaaaoQNYt',
+        'tXROSKUCbdkwukWZICIPKzzJJJJHAGVAG44yhbaaaalAQNYt',
+        'tXTOOMWwdhkkhkP75PDzIWIzzBBBLLAG7QVwnpdacqqNNQYt',
+        'tXTROMOFCwbbmI4FI74PDzIZSJSYLAL7VwLSCupuxqV6NQYt',
+        't1XROMMXOIywEWWKKZZ4ZKzDJJHGAL7NVLLVZKCwAV8YQYYt',
+        'sXXUUUUX51MJUPKPPPPZ44ZIDBBGY5VQVLLLT4WSY6YQQYYt',
+        'rK6X1330UU52MKKKKKPPWZ4554575YVVLLLLLS053YQQQ6Mr',
+        'nz9031XUROMMKKKKKKKPPWW0155YYVQLLLLLLNNTTQQQQ9zn',
+        '.nR9XXURROOMMMMKKKKKPPPSW0YYQQLLLLLLLNNNNNQQ8Nr.',
+        '..n68URRROOMMMMMKKKKMMPSSSSSQQLLLLLLLNNNNNQ86r..',
+        '..nrR96XTTROOOOMMMMMOOSSSRRNNNQQQQQQQNNQY69Nrn..',
+        '...nnzKXXXXTTTRRROORRRRRTTTTQQQQQQQQQTYYTJznn...',
+        '.....nnstttttttttttttttttttttttttttttttttnn.....'
     )
     $word = @(
         '##............................................##.........',
