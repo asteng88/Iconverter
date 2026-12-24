@@ -99,7 +99,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # --- output & animations ------------------------------------------------------------------------
 
 setup_colors() {
-    fancy=no depth=256 cols=80 esc="" hide="" show="" spin_pid="" dl_pid="" dmg_mount=""
+    fancy=no depth=256 cols=80 term_rows=24 esc="" hide="" show="" nowrap="" wrap="" spin_pid="" dl_pid="" dmg_mount=""
     sign_say=">" sign_ok=">" sign_warn="!" sign_err="x"
     if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
         esc=$(printf '\033')
@@ -124,16 +124,20 @@ setup_colors() {
             esac
             ;;
     esac
-    fancy=yes hide="$esc[?25l" show="$esc[?25h"
+    fancy=yes hide="$esc[?25l" show="$esc[?25h" nowrap="$esc[?7l" wrap="$esc[?7h"
     sign_say="›" sign_ok="✓" sign_warn="▲" sign_err="✗"
     rgb "$ACCENT_R" "$ACCENT_G" "$ACCENT_B"
     accent=$rgb
     rgb "$HI_R" "$HI_G" "$HI_B"
     highlight=$rgb
     size=$(stty size 2>/dev/null </dev/tty) || size=""
+    term_rows=${size% *}
     cols=${size#* }
     case "$cols" in
         "" | 0 | *[!0-9]*) cols=80 ;;
+    esac
+    case "$term_rows" in
+        "" | 0 | *[!0-9]*) term_rows=24 ;;
     esac
 }
 
@@ -169,7 +173,7 @@ find_awk() {
 
 header() {
     if [ "$fancy" = yes ] && [ "$cols" -ge 52 ] && find_awk; then
-        trap 'printf "%s" "$reset$show"' EXIT
+        trap 'printf "%s" "$reset$wrap$show"' EXIT
         trap 'exit 130' INT TERM
         printf '\n'
         intro
@@ -184,9 +188,9 @@ header() {
 }
 
 intro() {
-    printf '%s' "$hide"
+    printf '%s%s' "$hide" "$nowrap"
     seed_val=$(date +%s 2>/dev/null || echo 7)
-    "$AWK_BIN" -v depth="$depth" -v cols="$cols" \
+    "$AWK_BIN" -v depth="$depth" -v cols="$cols" -v term_rows="$term_rows" \
         -v anim="${ANIMATION:-$DEFAULT_ANIMATION}" -v rseed="$seed_val" \
         -v app_name="$APP_NAME" -v homepage="$HOMEPAGE" \
         -v tag1="$TAG1" -v tag2="$TAG2" -v tag3="$TAG3" \
@@ -319,15 +323,13 @@ intro() {
             n = f < last ? int((f - start) * 4) : length(text)
             return n > 0 ? substr(text, 1, n) : ""
         }
-        function wordrow(r, f,    lr, s, x, mid, step, front, d, cur, want, t, b, ch, combined, show_col, reach, dx, lf, cf, sp, w_rows, w_cols, diag, br, bg, bb) {
+        function wordrow(r, f,    lr, s, x, mid, step, front, d, cur, want, t, b, ch, show_col, reach, dx, lf, cf, sp, w_rows, w_cols, diag, br, bg, bb) {
             lr = r - voff
             if (lr < 0) return ""
-            if (lr == wh / 2) {
-                combined = tag1 (tag2 != "" ? " " tag2 : "")
-                return "\033[2m" typed(combined, f, 14)
-            }
-            if (lr == wh / 2 + 1) return "\033[2m" typed(tag3, f, 22)
-            if (lr >= wh / 2) return ""
+            if (lr == wh / 2) return "\033[2m" typed(tline[1], f, 14)
+            if (lr == wh / 2 + 1) return "\033[2m" typed(tline[2], f, 18)
+            if (lr == wh / 2 + 2) return "\033[2m" typed(tline[3], f, 22)
+            if (lr > wh / 2 + 2) return ""
             mid = ww / 2.0
             step = max2(3.5, (ww + 14.0) / 16.0)
             front = (f - 6) * step
@@ -379,13 +381,14 @@ intro() {
         }
         function textrow(r, f,    lr) {
             lr = r - voff
-            if (lr == 1) return "\033[1m" typed(app_name, f, 7)
-            if (lr == 2) return "\033[2m" typed(tag1, f, 10)
-            if (lr == 3) return "\033[2m" typed(tag2, f, 12)
-            if (lr == 4) return "\033[2m" typed(tag3, f, 14)
-            if (lr == 6) return col(38, ar, ag, ab) typed(homepage, f, 16)
+            if (lr == 1) return "\033[1m" typed(safe_name, f, 7)
+            if (lr == 2) return "\033[2m" typed(tline[1], f, 10)
+            if (lr == 3) return "\033[2m" typed(tline[2], f, 12)
+            if (lr == 4) return "\033[2m" typed(tline[3], f, 14)
+            if (lr == 6) return col(38, ar, ag, ab) typed(safe_home, f, 16)
             return ""
         }
+        function clamp_str(s, lim) { return length(s) > lim ? substr(s, 1, max2(1, lim - 3)) "..." : s }
         $1 == "P" { pr[$2] = $3; pg[$2] = $4; pb[$2] = $5 }
         $1 == "I" { icon[ih++] = $2 }
         $1 == "W" { word[wh++] = $2 }
@@ -395,27 +398,48 @@ intro() {
             if (anim == "random") { srand(rseed + 0); anim = anim_list[int(rand() * n_anims) + 1] }
             srand(7)
             iw = length(icon[0]); ww = length(word[0])
-            if (iw > 16 && cols < iw + 26) {
-                nh = 0
-                for (sy = 0; sy < ih; sy += 2) {
+            # Fit icon cleanly inside BOTH terminal height (term_rows - 5) and width (leaving >= 36 cols for text)
+            max_ih = max2(12, (term_rows - 5) * 2)
+            max_iw = max2(12, cols - 36)
+            if (ih > max_ih || iw > max_iw) {
+                sc = min2(max_iw / iw, max_ih / ih)
+                nw = max2(8, int(iw * sc))
+                nh = max2(8, int(ih * sc))
+                if (nh % 2 == 1) nh = max2(8, nh - 1)
+                for (ny = 0; ny < nh; ny++) {
+                    sy = min2(ih - 1, int(ny * ih / nh))
                     srow = ""
-                    for (sx = 0; sx < iw; sx += 2) srow = srow substr(icon[sy], sx + 1, 1)
-                    nicon[nh++] = srow
-                }
-                if (nh % 2 == 1) {
-                    padrow = ""
-                    for (sx = 0; sx < length(nicon[0]); sx++) padrow = padrow "."
-                    nicon[nh++] = padrow
+                    for (nx = 0; nx < nw; nx++) {
+                        sx = min2(iw - 1, int(nx * iw / nw))
+                        srow = srow substr(icon[sy], sx + 1, 1)
+                    }
+                    nicon[ny] = srow
                 }
                 delete icon
-                for (sy = 0; sy < nh; sy++) icon[sy] = nicon[sy]
-                ih = nh; iw = length(icon[0])
+                for (ny = 0; ny < nh; ny++) icon[ny] = nicon[ny]
+                ih = nh; iw = nw
             }
-            wide = (cols >= iw + ww + 6) ? 1 : 0
+            avail = max2(10, cols - iw - 8)
+            wide = (avail >= ww) ? 1 : 0
             rows = int((ih + 1) / 2)
             if (ih <= 12) rows = int(ih / 2) + 1
-            if (rows < 7) rows = 7
-            voff = rows > 7 ? int((rows - 7) / 2) : 0
+            if (rows < 8) rows = 8
+            if (rows > term_rows - 3) rows = max2(8, term_rows - 3)
+            voff = rows > 8 ? int((rows - 8) / 2) : 0
+            # Word-wrap tagline cleanly into up to 3 lines strictly within avail
+            full_tag = tag1 (tag2 != "" ? " " tag2 : "") (tag3 != "" ? " " tag3 : "")
+            n_w = split(full_tag, twords, /[ \t]+/)
+            tline[1] = ""; tline[2] = ""; tline[3] = ""; li = 1
+            for (wi = 1; wi <= n_w; wi++) {
+                if (twords[wi] == "") continue
+                if (tline[li] == "") tline[li] = twords[wi]
+                else if (length(tline[li]) + 1 + length(twords[wi]) <= avail) tline[li] = tline[li] " " twords[wi]
+                else if (li < 3) { li++; tline[li] = twords[wi] }
+                else { if (length(tline[li]) + 3 <= avail) tline[li] = tline[li] "..."; break }
+            }
+            for (li = 1; li <= 3; li++) tline[li] = clamp_str(tline[li], avail)
+            safe_name = clamp_str(app_name, avail)
+            safe_home = clamp_str(homepage, avail)
             cx = (iw - 1) / 2.0; cy = (ih - 1) / 2.0
             max_dist = max2(1.0, sqrt(cx * cx + cy * cy))
             denom_y = ih > 1 ? ih - 1 : 1
@@ -604,7 +628,7 @@ W ##.######.######.##..##...##...######.##......####.######
 W .........................................................
 W .........................................................
 EOF
-    printf '%s' "$show"
+    printf '%s%s' "$wrap" "$show"
 }
 
 say()  { spin_stop; printf '  %s%s%s %s\n' "$accent" "$sign_say" "$reset" "$1"; }
@@ -673,7 +697,7 @@ stop_output() {
         [ "${frame:-0}" = 0 ] || printf '\r%s%s' "$esc[1A" "$esc[J"
     fi
     unmount_dmg
-    printf '%s' "$show"
+    printf '%s%s' "$wrap" "$show"
 }
 
 clock() {

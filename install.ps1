@@ -100,12 +100,15 @@ function Get-Gradient([int]$I, [int]$N) {
 function Initialize-Output {
     $script:Fancy = $false
     $script:Cols = 80
+    $script:TermRows = 24
     $vt = $false
     try { $vt = [bool]$Host.UI.SupportsVirtualTerminal } catch { }
     $redirected = $true
     try { $redirected = [Console]::IsOutputRedirected } catch { }
     try { $script:Cols = [int]$Host.UI.RawUI.WindowSize.Width } catch { }
+    try { $script:TermRows = [int]$Host.UI.RawUI.WindowSize.Height } catch { }
     if ($script:Cols -lt 20) { $script:Cols = 80 }
+    if ($script:TermRows -lt 10) { $script:TermRows = 24 }
     if (-not $vt -or $redirected -or $env:NO_COLOR) { return }
     $script:Fancy = $true
     $rich = [bool]$env:WT_SESSION
@@ -117,6 +120,8 @@ function Initialize-Output {
     if ($rich) { $script:Dim = "$E[2m" } else { $script:Dim = Get-Rgb 150 150 170 }
     $script:Hide = "$E[?25l"
     $script:Show = "$E[?25h"
+    $script:NoWrap = "$E[?7l"
+    $script:Wrap = "$E[?7h"
     if ($rich) {
         $script:Spin = 0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F | ForEach-Object { [string][char]$_ }
         $script:Signs = @{ say = [string][char]0x203A; ok = [string][char]0x2713; warn = [string][char]0x25B2; err = [string][char]0x2717 }
@@ -277,25 +282,65 @@ function Show-Intro {
     $full = [char]0x2588
     $ih = $icon.Count
     $iw = $icon[0].Length
-    if ($iw -gt 16 -and $script:Cols -lt ($iw + 26)) {
+    # Fit icon cleanly inside BOTH terminal height (TermRows - 5) and width (leaving >= 34 cols for wordmark/tagline)
+    $maxIh = [math]::Max(12, ($script:TermRows - 5) * 2)
+    $maxIw = [math]::Max(12, $script:Cols - 36)
+    if ($ih -gt $maxIh -or $iw -gt $maxIw) {
+        $scale = [math]::Min(([double]$maxIw / [double]$iw), ([double]$maxIh / [double]$ih))
+        $newW = [math]::Max(8, [int][math]::Floor($iw * $scale))
+        $newH = [math]::Max(8, [int][math]::Floor($ih * $scale))
+        if ($newH % 2 -eq 1) { $newH = [math]::Max(8, $newH - 1) }
         $shrunk = @()
-        for ($sy = 0; $sy -lt $ih; $sy += 2) {
+        for ($ny = 0; $ny -lt $newH; $ny++) {
+            $sy = [math]::Min($ih - 1, [int][math]::Floor($ny * $ih / [double]$newH))
             $srow = New-Object Text.StringBuilder
-            for ($sx = 0; $sx -lt $iw; $sx += 2) { [void]$srow.Append($icon[$sy][$sx]) }
+            for ($nx = 0; $nx -lt $newW; $nx++) {
+                $sx = [math]::Min($iw - 1, [int][math]::Floor($nx * $iw / [double]$newW))
+                [void]$srow.Append($icon[$sy][$sx])
+            }
             $shrunk += $srow.ToString()
         }
-        if ($shrunk.Count % 2 -eq 1) { $shrunk += ('.' * $shrunk[0].Length) }
         $icon = $shrunk
         $ih = $icon.Count
         $iw = $icon[0].Length
     }
     $ww = $word[0].Length
     $wh = $word.Count
-    $wide = $script:Cols -ge ($iw + $ww + 6)
+    $avail = [math]::Max(10, $script:Cols - $iw - 8)
+    $wide = $avail -ge $ww
     $last = 28
-    $rows = [math]::Max(7, [int]([math]::Ceiling($ih / 2.0)))
+    $rows = [math]::Max(8, [int]([math]::Ceiling($ih / 2.0)))
     if ($ih -le 12) { $rows = [int]($ih / 2) + 1 }
-    $vOff = if ($rows -gt 7) { [int][math]::Floor(($rows - 7) / 2.0) } else { 0 }
+    if ($rows -gt ($script:TermRows - 3)) { $rows = [math]::Max(8, $script:TermRows - 3) }
+    $vOff = if ($rows -gt 8) { [int][math]::Floor(($rows - 8) / 2.0) } else { 0 }
+
+    # Word-wrap tagline cleanly into up to 3 lines strictly within $avail (zero line wrapping!)
+    $fullTag = ((@($script:Tag1, $script:Tag2, $script:Tag3) | Where-Object { $_ }) -join ' ').Trim()
+    $tagLines = @('', '', '')
+    if ($fullTag) {
+        $words = $fullTag -split '\s+'
+        $li = 0
+        foreach ($wd in $words) {
+            if ($tagLines[$li].Length -eq 0) {
+                $tagLines[$li] = $wd
+            } elseif (($tagLines[$li].Length + 1 + $wd.Length) -le $avail) {
+                $tagLines[$li] += " $wd"
+            } elseif ($li -lt 2) {
+                $li++
+                $tagLines[$li] = $wd
+            } else {
+                if (($tagLines[$li].Length + 3) -le $avail) { $tagLines[$li] += '...' }
+                break
+            }
+        }
+        for ($li = 0; $li -lt 3; $li++) {
+            if ($tagLines[$li].Length -gt $avail) {
+                $tagLines[$li] = $tagLines[$li].Substring(0, [math]::Max(1, $avail - 3)) + '...'
+            }
+        }
+    }
+    $safeName = if ($script:AppName.Length -gt $avail) { $script:AppName.Substring(0, [math]::Max(1, $avail - 3)) + '...' } else { $script:AppName }
+    $safeHome = if ($script:Homepage.Length -gt $avail) { $script:Homepage.Substring(0, [math]::Max(1, $avail - 3)) + '...' } else { $script:Homepage }
     $rng = New-Object Random 7
     $due = New-Object 'double[,]' $iw, $ih
     $lit = New-Object 'bool[,]' $iw, $ih
@@ -466,12 +511,10 @@ function Show-Intro {
     function Get-WordRow([int]$R, [int]$F) {
         $lr = $R - $vOff
         if ($lr -lt 0) { return '' }
-        if ($lr -eq [int]($wh / 2)) {
-            $line1 = (@($script:Tag1, $script:Tag2) | Where-Object { $_ }) -join ' '
-            return $script:Dim + (Get-Typed $line1 $F 14)
-        }
-        if ($lr -eq [int]($wh / 2) + 1) { return $script:Dim + (Get-Typed $script:Tag3 $F 22) }
-        if ($lr -gt [int]($wh / 2)) { return '' }
+        if ($lr -eq [int]($wh / 2)) { return $script:Dim + (Get-Typed $tagLines[0] $F 14) }
+        if ($lr -eq [int]($wh / 2) + 1) { return $script:Dim + (Get-Typed $tagLines[1] $F 18) }
+        if ($lr -eq [int]($wh / 2) + 2) { return $script:Dim + (Get-Typed $tagLines[2] $F 22) }
+        if ($lr -gt [int]($wh / 2) + 2) { return '' }
         $mid = $ww / 2.0
         $step = [math]::Max(3.5, ($ww + 14.0) / 16.0)
         $front = ($F - 6) * $step
@@ -555,42 +598,45 @@ function Show-Intro {
     function Get-TextRow([int]$R, [int]$F) {
         $lr = $R - $vOff
         switch ($lr) {
-            1 { return $Bold + (Get-Typed $script:AppName $F 7) }
-            2 { return $script:Dim + (Get-Typed $script:Tag1 $F 10) }
-            3 { return $script:Dim + (Get-Typed $script:Tag2 $F 12) }
-            4 { return $script:Dim + (Get-Typed $script:Tag3 $F 14) }
-            6 { return $script:Accent + (Get-Typed $script:Homepage $F 16) }
+            1 { return $Bold + (Get-Typed $safeName $F 7) }
+            2 { return $script:Dim + (Get-Typed $tagLines[0] $F 10) }
+            3 { return $script:Dim + (Get-Typed $tagLines[1] $F 12) }
+            4 { return $script:Dim + (Get-Typed $tagLines[2] $F 14) }
+            6 { return $script:Accent + (Get-Typed $safeHome $F 16) }
         }
         return ''
     }
 
-    Out-Raw $script:Hide
-    for ($f = 0; $f -le $last; $f++) {
-        $out = New-Object Text.StringBuilder
-        if ($f) { [void]$out.Append("$E[${rows}A") }
-        for ($r = 0; $r -lt $rows; $r++) {
-            [void]$out.Append("`r  ")
-            for ($x = 0; $x -lt $iw; $x++) {
-                $t = Get-PixelEsc $x (2 * $r) $f 38
-                $b = Get-PixelEsc $x (2 * $r + 1) $f 48
-                if ($t -and $b) {
-                    [void]$out.Append($t + $b + $upper + $Reset)
-                } elseif ($t) {
-                    [void]$out.Append($t + $upper + $Reset)
-                } elseif ($b) {
-                    [void]$out.Append((Get-PixelEsc $x (2 * $r + 1) $f 38) + $lower + $Reset)
-                } else {
-                    [void]$out.Append(' ')
+    Out-Raw ($script:Hide + $script:NoWrap)
+    try {
+        for ($f = 0; $f -le $last; $f++) {
+            $out = New-Object Text.StringBuilder
+            if ($f) { [void]$out.Append("$E[${rows}A") }
+            for ($r = 0; $r -lt $rows; $r++) {
+                [void]$out.Append("`r  ")
+                for ($x = 0; $x -lt $iw; $x++) {
+                    $t = Get-PixelEsc $x (2 * $r) $f 38
+                    $b = Get-PixelEsc $x (2 * $r + 1) $f 48
+                    if ($t -and $b) {
+                        [void]$out.Append($t + $b + $upper + $Reset)
+                    } elseif ($t) {
+                        [void]$out.Append($t + $upper + $Reset)
+                    } elseif ($b) {
+                        [void]$out.Append((Get-PixelEsc $x (2 * $r + 1) $f 38) + $lower + $Reset)
+                    } else {
+                        [void]$out.Append(' ')
+                    }
                 }
+                [void]$out.Append('    ')
+                if ($wide) { [void]$out.Append((Get-WordRow $r $f)) } else { [void]$out.Append((Get-TextRow $r $f)) }
+                [void]$out.Append("$Reset$E[K`n")
             }
-            [void]$out.Append('    ')
-            if ($wide) { [void]$out.Append((Get-WordRow $r $f)) } else { [void]$out.Append((Get-TextRow $r $f)) }
-            [void]$out.Append("$Reset$E[K`n")
+            Out-Raw $out.ToString()
+            if ($f -lt $last) { Start-Sleep -Milliseconds 30 }
         }
-        Out-Raw $out.ToString()
-        if ($f -lt $last) { Start-Sleep -Milliseconds 30 }
+    } finally {
+        Out-Raw ($script:Wrap + $script:Show)
     }
-    Out-Raw $script:Show
 }
 
 function Say([string]$Text) {
@@ -1212,7 +1258,7 @@ function Invoke-EzInstall {
     try {
         Invoke-InstallSteps
     } finally {
-        if ($script:Fancy) { Out-Raw "$Reset$($script:Show)" }
+        if ($script:Fancy) { Out-Raw "$Reset$($script:Wrap)$($script:Show)" }
         if ($script:Http) { $script:Http.Dispose() }
     }
 }
