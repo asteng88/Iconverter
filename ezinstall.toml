@@ -15,7 +15,8 @@ categories = ["Graphics"]
 theme = "indigo"
 animation = "pirate"
 icon = "icons/Icon_generator.ico"
-icon_size = 48
+icon_box = true
+icon_size = 30
 icon_colors = 62
 wordmark = "iconverter"
 

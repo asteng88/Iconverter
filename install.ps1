@@ -163,27 +163,26 @@ function Show-Header {
 
 function Show-Intro {
     $pal = New-Object 'Collections.Generic.Dictionary[string, object]'
-    $pal['a'] = @(248, 243, 236); $pal['b'] = @(203, 238, 250); $pal['c'] = @(238, 208, 200)
-    $pal['d'] = @(157, 236, 250); $pal['e'] = @(226, 186, 197); $pal['f'] = @(107, 232, 246)
-    $pal['g'] = @(242, 156, 168); $pal['h'] = @(146, 191, 236); $pal['i'] = @(190, 151, 213)
-    $pal['j'] = @(92, 190, 226); $pal['k'] = @(127, 168, 231); $pal['l'] = @(231, 118, 184)
-    $pal['m'] = @(136, 146, 214); $pal['n'] = @(100, 157, 242); $pal['o'] = @(172, 116, 194)
-    $pal['p'] = @(73, 160, 219); $pal['q'] = @(214, 88, 170); $pal['r'] = @(91, 135, 245)
-    $pal['s'] = @(90, 130, 255); $pal['t'] = @(85, 130, 255); $pal['u'] = @(77, 135, 229)
-    $pal['v'] = @(74, 130, 231); $pal['w'] = @(111, 118, 192); $pal['x'] = @(162, 82, 183)
-    $pal['y'] = @(113, 99, 174); $pal['z'] = @(71, 109, 188); $pal['A'] = @(160, 52, 169)
-    $pal['B'] = @(112, 76, 168); $pal['C'] = @(48, 108, 170); $pal['D'] = @(65, 86, 165)
-    $pal['E'] = @(69, 69, 141); $pal['F'] = @(38, 83, 142); $pal['G'] = @(106, 42, 139)
-    $pal['H'] = @(74, 49, 123); $pal['I'] = @(31, 68, 133); $pal['J'] = @(55, 49, 117)
-    $pal['K'] = @(29, 56, 111); $pal['L'] = @(76, 31, 98); $pal['M'] = @(31, 53, 90)
-    $pal['N'] = @(53, 41, 68); $pal['O'] = @(29, 49, 78); $pal['P'] = @(17, 47, 90)
-    $pal['Q'] = @(52, 32, 68); $pal['R'] = @(27, 42, 69); $pal['S'] = @(31, 36, 78)
-    $pal['T'] = @(31, 35, 58); $pal['U'] = @(17, 35, 66); $pal['V'] = @(50, 18, 66)
-    $pal['W'] = @(13, 30, 72); $pal['X'] = @(17, 30, 50); $pal['Y'] = @(33, 20, 52)
-    $pal['Z'] = @(10, 22, 70); $pal['0'] = @(14, 23, 51); $pal['1'] = @(15, 20, 42)
-    $pal['2'] = @(9, 20, 39); $pal['3'] = @(10, 16, 36); $pal['4'] = @(9, 11, 58)
-    $pal['5'] = @(9, 12, 41); $pal['6'] = @(9, 12, 26); $pal['7'] = @(5, 8, 35)
-    $pal['8'] = @(6, 8, 21); $pal['9'] = @(2, 2, 15)
+    $pal['a'] = @(222, 222, 253); $pal['b'] = @(221, 211, 250); $pal['c'] = @(212, 206, 255)
+    $pal['d'] = @(207, 201, 255); $pal['e'] = @(200, 194, 255); $pal['f'] = @(200, 189, 247)
+    $pal['g'] = @(193, 188, 255); $pal['h'] = @(192, 187, 255); $pal['i'] = @(191, 186, 255)
+    $pal['j'] = @(190, 185, 255); $pal['k'] = @(187, 182, 255); $pal['l'] = @(185, 183, 251)
+    $pal['m'] = @(186, 181, 255); $pal['n'] = @(186, 180, 255); $pal['o'] = @(184, 179, 255)
+    $pal['p'] = @(183, 177, 255); $pal['q'] = @(126, 210, 230); $pal['r'] = @(182, 176, 255)
+    $pal['s'] = @(174, 180, 247); $pal['t'] = @(181, 176, 242); $pal['u'] = @(181, 169, 240)
+    $pal['v'] = @(160, 155, 228); $pal['w'] = @(185, 130, 208); $pal['x'] = @(147, 136, 226)
+    $pal['y'] = @(141, 132, 237); $pal['z'] = @(115, 139, 210); $pal['A'] = @(133, 121, 253)
+    $pal['B'] = @(129, 116, 220); $pal['C'] = @(122, 107, 244); $pal['D'] = @(120, 110, 206)
+    $pal['E'] = @(115, 106, 216); $pal['F'] = @(117, 96, 217); $pal['G'] = @(101, 93, 223)
+    $pal['H'] = @(88, 88, 194); $pal['I'] = @(77, 69, 178); $pal['J'] = @(71, 68, 163)
+    $pal['K'] = @(70, 63, 169); $pal['L'] = @(69, 61, 168); $pal['M'] = @(43, 79, 143)
+    $pal['N'] = @(107, 47, 137); $pal['O'] = @(69, 62, 158); $pal['P'] = @(67, 60, 162)
+    $pal['Q'] = @(66, 59, 160); $pal['R'] = @(66, 61, 145); $pal['S'] = @(63, 57, 155)
+    $pal['T'] = @(62, 56, 150); $pal['U'] = @(60, 55, 143); $pal['V'] = @(60, 54, 146)
+    $pal['W'] = @(58, 53, 142); $pal['X'] = @(52, 58, 121); $pal['Y'] = @(54, 51, 137)
+    $pal['Z'] = @(55, 48, 145); $pal['0'] = @(54, 49, 132); $pal['1'] = @(38, 43, 115)
+    $pal['2'] = @(33, 29, 93); $pal['3'] = @(6, 23, 63); $pal['4'] = @(23, 5, 25)
+    $pal['5'] = @(0, 1, 5)
     $palFg = New-Object 'Collections.Generic.Dictionary[string, string]'
     $palBg = New-Object 'Collections.Generic.Dictionary[string, string]'
     foreach ($pk in $pal.Keys) {
@@ -192,66 +191,48 @@ function Show-Intro {
         $palBg[$pk] = "$E[48;2;$($pv[0]);$($pv[1]);$($pv[2])m"
     }
     $icon = @(
-        '.....nnststttttttttttttttttttttttttttsstsnn.....',
-        '...nnzS8999999888888888888888888998999998Sznn...',
-        '..nr0999886666666368333333333666666666889990rn..',
-        '..r9933332227711110O20XX0X0000111111233333399r..',
-        '.n0923332337yH7RUNOIXRUUUUXX020058711123333390n.',
-        'nz9233373UU7NN4ZPRX0TT0400U0JH712MN81111333329zn',
-        'nS92331L7RTXZSJyyIMIzjjpCP40ROR9pbeq7000113339Sn',
-        's69222Tq7TNpzoEMOWCdddddddwM70R0kCAl30897713286s',
-        't9621777TCjuIZRO4FdfffjjjfddmM57EBxA67FjgT71169t',
-        't8617MMQydFSUNRZFdfjjjjjjkhdbbmE79ZT30ffbg71168t',
-        't831TOZgwSSSUMWPdfjjjjjjjkkkhhabiE07Y1pniq80068t',
-        't63X0UJwyWxJUWWffjjjjjjkkkkkkiwoieiBV8FDE435538t',
-        't6300JoDdF5RSWjfjppppppppickmDDyxolggL86622XT76t',
-        's61G4EeEKZUM4wfjuvvudhzuumiwDwiBBBxqlgNZT2leg96t',
-        't61TSoiE4RO4CfnvufjfddhccuzieaiAggAAAgg43YB7A86t',
-        't310HaiKFyNIhnvzvffpkmmcgDDycggoqqxqAqg4OkMiB93t',
-        't3XUSohPFWMkszzzzfzkwyixgwzzgAqoxolqqgg4Kn0ES63t',
-        't15NNEhoJWmszzzufnuzPKooggyBGBBxgllgqgqZT6X6X13t',
-        't1XTFpheMKkBDzzzvnzwzwlxgGDegcxxqqqqgggHQEZZLX3t',
-        't1X7KFwmDFsEDDzDKsvBxxAqqIggGggAxqqgggaaHZEy472t',
-        't37yyRFiwDkDDDzzzssoxxqqqElAJqgAxqlcgccai4MN7Nqt',
-        't7jcggPyibhsxDDDFEEJxqJJLJAlllAAAqegcgcaeZM7KiVt',
-        't7pCDlPIbaiskuDDDIzEGGEEyyPAGAGAAlggggcawZWEhJ8t',
-        't6IzEHPhbbaivjjpwDwlooyEwBEJHGAAllgigcaakPHgH2Yt',
-        'tXTSXPKbbhhaakrffhiaaeoBHHGBBAGollilgaeufFqA0TYt',
-        'tXTRMMFbdhhkihbbbaacciyDByyGBGxoqlogceFDdFWORTYt',
-        'tXRUyJCfbbhkkmmhbaiebioBGHGGGxxAliiceEEkfFRNNTTt',
-        'tXRRMWpfpdbhkhhiVydhmmxoxBBxoxGloiccEypCjFNMNTTt',
-        'tTXJDUpfCCpddhGVwhhhmmvBxiilqGxioecHJmFFpSJHKNYt',
-        'tTRMKSCjICCpkVLhdkwmwmknsiilqoioecGHmEFjPROSFNYt',
-        'tXROMMPfFIjDYJphmmimjmommiiioooeaGHiDFpW0OyHTTTt',
-        'tXRMMM4UjpQYFjFIuhddhnmxwmwoooiaGGiwDzZY4WHNRTYt',
-        'tXROMURCDVECPzjpIIpdbhhmmnkooiaBGiyzDZhbbE50TYYt',
-        'tXROXFpHV4ZICFDvpzIIpdbbekkhbaAGoBDISbbbaaeNYYYt',
-        'tXURCzVV4FmIPFCIFvuDPFjdbbbbcAGxHEESbbbbbaaeYNYt',
-        'tXXMJVJWCbhkwKKCFPWDvEZFnhhiGGGVGE7wabbbaaaoQNYt',
-        'tXROSKUCbdkwukWZICIPKzzJJJJHAGVAG44yhbaaaalAQNYt',
-        'tXTOOMWwdhkkhkP75PDzIWIzzBBBLLAG7QVwnpdacqqNNQYt',
-        'tXTROMOFCwbbmI4FI74PDzIZSJSYLAL7VwLSCupuxqV6NQYt',
-        't1XROMMXOIywEWWKKZZ4ZKzDJJHGAL7NVLLVZKCwAV8YQYYt',
-        'sXXUUUUX51MJUPKPPPPZ44ZIDBBGY5VQVLLLT4WSY6YQQYYt',
-        'rK6X1330UU52MKKKKKPPWZ4554575YVVLLLLLS053YQQQ6Mr',
-        'nz9031XUROMMKKKKKKKPPWW0155YYVQLLLLLLNNTTQQQQ9zn',
-        '.nR9XXURROOMMMMKKKKKPPPSW0YYQQLLLLLLLNNNNNQQ8Nr.',
-        '..n68URRROOMMMMMKKKKMMPSSSSSQQLLLLLLLNNNNNQ86r..',
-        '..nrR96XTTROOOOMMMMMOOSSSRRNNNQQQQQQQNNQY69Nrn..',
-        '...nnzKXXXXTTTRRROORRRRRTTTTQQQQQQQQQTYYTJznn...',
-        '.....nnstttttttttttttttttttttttttttttttttnn.....'
+        '............deed............',
+        '..........cccddcdb..........',
+        '........dcaeegggeadd........',
+        '......ccadgggggggjebdd......',
+        '.....bacggggghhhiijjebc.....',
+        '...cccghghhhiijjjjjkkkdde...',
+        '..caghhhiijjjjjkkkkmmnonce..',
+        '.ubeijjjjjjkkkkmmnnnooppkcv.',
+        'AyzuggjkkkkmmnnoooopprkguDKI',
+        'AyCDztgjmnnooooppprrohlDOSII',
+        'yyyyADvthmpppprrrrrjgxJZLIIK',
+        'BvM3AyBDvlkorrrrrngvHZQIIIIK',
+        'Bv455XAADDvmprrpitDZZLKKKKIK',
+        'By3XM55RyADzuoklzRZPKKKKKKIP',
+        'By2D3zq55HAEDvvJ0SPPPLLLLLIP',
+        'BAMMJqqq353ACERZPQQPPPPPLLKQ',
+        'BA1zCHqsvX51AERSSSSQQQQPPPKQ',
+        'EA3qaINwwNM5ABRZSSSSSSQQQQKS',
+        'EA2MqbwNww23CCRVTTTSSSSSSSLT',
+        'EA2X1ztZNfD3CCXZTTTTTTSSSSPT',
+        'EA3XsMqwFbt3CEXZVVVTTTTTTTPS',
+        'EAH513MdfDM2GEXYWWUVVVVTTTQT',
+        '.CAI333ONHM4GFXYWWWWWWVVVPT.',
+        '..CACM344HaXGFX0YYYWWWWWPQ..',
+        '...CCAG143H2GFX0YYYYYWSTS...',
+        '.....CCAHX55GGX00000USS.....',
+        '......GGCCJJGGX0000TWV......',
+        '........GGCGGGX10UYY........',
+        '..........GGGGX00Y..........',
+        '............GHX1............'
     )
     $word = @(
-        '##............................................##.........',
-        '##............................................##.........',
-        '...######.######.######.##..##.######.#####.######.######',
-        '##.######.######.######.##..##.##..##.#####.######.##..##',
-        '##.##.....##..##.##..##.##..##.######.##......##...######',
-        '##.##.....##..##.##..##.##..##.##.....##......##...##....',
-        '##.######.######.##..##..####..######.##......####.######',
-        '##.######.######.##..##...##...######.##......####.######',
-        '.........................................................',
-        '.........................................................'
+        '##............................................##...............',
+        '##............................................##...............',
+        '...######.######.######.##..##.######.#####.######.######.#####',
+        '##.######.######.######.##..##.##..##.#####.######.##..##.#####',
+        '##.##.....##..##.##..##.##..##.######.##......##...######.##...',
+        '##.##.....##..##.##..##.##..##.##.....##......##...##.....##...',
+        '##.######.######.##..##..####..######.##......####.######.##...',
+        '##.######.######.##..##...##...######.##......####.######.##...',
+        '...............................................................',
+        '...............................................................'
     )
     $allAnims = @('pirate','beams','matrix','rain','pour','expand','rings','middleout','blackhole','burn','laseretch','decrypt','waves','slice','slide','spotlights','vhstape','fireworks','synthgrid')
     $anim = if ($Animation) { $Animation.ToLower() } else { 'pirate' }
@@ -266,9 +247,9 @@ function Show-Intro {
     $full = [char]0x2588
     $ih = $icon.Count
     $iw = $icon[0].Length
-    # Fit icon cleanly inside BOTH terminal height (TermRows - 5) and width (leaving >= 34 cols for wordmark/tagline)
-    $maxIh = [math]::Max(12, ($script:TermRows - 5) * 2)
-    $maxIw = [math]::Max(12, $script:Cols - 36)
+    # Fit icon cleanly inside BOTH terminal height & width (compact for crisp balance)
+    $maxIh = [math]::Max(10, [int][math]::Floor(($script:TermRows - 5) * 1.28))
+    $maxIw = [math]::Max(10, [int][math]::Floor(($script:Cols - 36) * 0.64))
     if ($ih -gt $maxIh -or $iw -gt $maxIw) {
         $scale = [math]::Min(([double]$maxIw / [double]$iw), ([double]$maxIh / [double]$ih))
         $newW = [math]::Max(8, [int][math]::Floor($iw * $scale))

@@ -398,9 +398,9 @@ intro() {
             if (anim == "random") { srand(rseed + 0); anim = anim_list[int(rand() * n_anims) + 1] }
             srand(7)
             iw = length(icon[0]); ww = length(word[0])
-            # Fit icon cleanly inside BOTH terminal height (term_rows - 5) and width (leaving >= 36 cols for text)
-            max_ih = max2(12, (term_rows - 5) * 2)
-            max_iw = max2(12, cols - 36)
+            # Fit icon cleanly inside BOTH terminal height & width (compact for crisp balance)
+            max_ih = max2(10, int((term_rows - 5) * 1.28))
+            max_iw = max2(10, int((cols - 36) * 0.64))
             if (ih > max_ih || iw > max_iw) {
                 sc = min2(max_iw / iw, max_ih / ih)
                 nw = max2(8, int(iw * sc))
@@ -491,126 +491,104 @@ intro() {
                 if (f < last) system("sleep 0.03")
             }
         }' <<'EOF'
-P a 248 243 236
-P b 203 238 250
-P c 238 208 200
-P d 157 236 250
-P e 226 186 197
-P f 107 232 246
-P g 242 156 168
-P h 146 191 236
-P i 190 151 213
-P j 92 190 226
-P k 127 168 231
-P l 231 118 184
-P m 136 146 214
-P n 100 157 242
-P o 172 116 194
-P p 73 160 219
-P q 214 88 170
-P r 91 135 245
-P s 90 130 255
-P t 85 130 255
-P u 77 135 229
-P v 74 130 231
-P w 111 118 192
-P x 162 82 183
-P y 113 99 174
-P z 71 109 188
-P A 160 52 169
-P B 112 76 168
-P C 48 108 170
-P D 65 86 165
-P E 69 69 141
-P F 38 83 142
-P G 106 42 139
-P H 74 49 123
-P I 31 68 133
-P J 55 49 117
-P K 29 56 111
-P L 76 31 98
-P M 31 53 90
-P N 53 41 68
-P O 29 49 78
-P P 17 47 90
-P Q 52 32 68
-P R 27 42 69
-P S 31 36 78
-P T 31 35 58
-P U 17 35 66
-P V 50 18 66
-P W 13 30 72
-P X 17 30 50
-P Y 33 20 52
-P Z 10 22 70
-P 0 14 23 51
-P 1 15 20 42
-P 2 9 20 39
-P 3 10 16 36
-P 4 9 11 58
-P 5 9 12 41
-P 6 9 12 26
-P 7 5 8 35
-P 8 6 8 21
-P 9 2 2 15
-I .....nnststttttttttttttttttttttttttttsstsnn.....
-I ...nnzS8999999888888888888888888998999998Sznn...
-I ..nr0999886666666368333333333666666666889990rn..
-I ..r9933332227711110O20XX0X0000111111233333399r..
-I .n0923332337yH7RUNOIXRUUUUXX020058711123333390n.
-I nz9233373UU7NN4ZPRX0TT0400U0JH712MN81111333329zn
-I nS92331L7RTXZSJyyIMIzjjpCP40ROR9pbeq7000113339Sn
-I s69222Tq7TNpzoEMOWCdddddddwM70R0kCAl30897713286s
-I t9621777TCjuIZRO4FdfffjjjfddmM57EBxA67FjgT71169t
-I t8617MMQydFSUNRZFdfjjjjjjkhdbbmE79ZT30ffbg71168t
-I t831TOZgwSSSUMWPdfjjjjjjjkkkhhabiE07Y1pniq80068t
-I t63X0UJwyWxJUWWffjjjjjjkkkkkkiwoieiBV8FDE435538t
-I t6300JoDdF5RSWjfjppppppppickmDDyxolggL86622XT76t
-I s61G4EeEKZUM4wfjuvvudhzuumiwDwiBBBxqlgNZT2leg96t
-I t61TSoiE4RO4CfnvufjfddhccuzieaiAggAAAgg43YB7A86t
-I t310HaiKFyNIhnvzvffpkmmcgDDycggoqqxqAqg4OkMiB93t
-I t3XUSohPFWMkszzzzfzkwyixgwzzgAqoxolqqgg4Kn0ES63t
-I t15NNEhoJWmszzzufnuzPKooggyBGBBxgllgqgqZT6X6X13t
-I t1XTFpheMKkBDzzzvnzwzwlxgGDegcxxqqqqgggHQEZZLX3t
-I t1X7KFwmDFsEDDzDKsvBxxAqqIggGggAxqqgggaaHZEy472t
-I t37yyRFiwDkDDDzzzssoxxqqqElAJqgAxqlcgccai4MN7Nqt
-I t7jcggPyibhsxDDDFEEJxqJJLJAlllAAAqegcgcaeZM7KiVt
-I t7pCDlPIbaiskuDDDIzEGGEEyyPAGAGAAlggggcawZWEhJ8t
-I t6IzEHPhbbaivjjpwDwlooyEwBEJHGAAllgigcaakPHgH2Yt
-I tXTSXPKbbhhaakrffhiaaeoBHHGBBAGollilgaeufFqA0TYt
-I tXTRMMFbdhhkihbbbaacciyDByyGBGxoqlogceFDdFWORTYt
-I tXRUyJCfbbhkkmmhbaiebioBGHGGGxxAliiceEEkfFRNNTTt
-I tXRRMWpfpdbhkhhiVydhmmxoxBBxoxGloiccEypCjFNMNTTt
-I tTXJDUpfCCpddhGVwhhhmmvBxiilqGxioecHJmFFpSJHKNYt
-I tTRMKSCjICCpkVLhdkwmwmknsiilqoioecGHmEFjPROSFNYt
-I tXROMMPfFIjDYJphmmimjmommiiioooeaGHiDFpW0OyHTTTt
-I tXRMMM4UjpQYFjFIuhddhnmxwmwoooiaGGiwDzZY4WHNRTYt
-I tXROMURCDVECPzjpIIpdbhhmmnkooiaBGiyzDZhbbE50TYYt
-I tXROXFpHV4ZICFDvpzIIpdbbekkhbaAGoBDISbbbaaeNYYYt
-I tXURCzVV4FmIPFCIFvuDPFjdbbbbcAGxHEESbbbbbaaeYNYt
-I tXXMJVJWCbhkwKKCFPWDvEZFnhhiGGGVGE7wabbbaaaoQNYt
-I tXROSKUCbdkwukWZICIPKzzJJJJHAGVAG44yhbaaaalAQNYt
-I tXTOOMWwdhkkhkP75PDzIWIzzBBBLLAG7QVwnpdacqqNNQYt
-I tXTROMOFCwbbmI4FI74PDzIZSJSYLAL7VwLSCupuxqV6NQYt
-I t1XROMMXOIywEWWKKZZ4ZKzDJJHGAL7NVLLVZKCwAV8YQYYt
-I sXXUUUUX51MJUPKPPPPZ44ZIDBBGY5VQVLLLT4WSY6YQQYYt
-I rK6X1330UU52MKKKKKPPWZ4554575YVVLLLLLS053YQQQ6Mr
-I nz9031XUROMMKKKKKKKPPWW0155YYVQLLLLLLNNTTQQQQ9zn
-I .nR9XXURROOMMMMKKKKKPPPSW0YYQQLLLLLLLNNNNNQQ8Nr.
-I ..n68URRROOMMMMMKKKKMMPSSSSSQQLLLLLLLNNNNNQ86r..
-I ..nrR96XTTROOOOMMMMMOOSSSRRNNNQQQQQQQNNQY69Nrn..
-I ...nnzKXXXXTTTRRROORRRRRTTTTQQQQQQQQQTYYTJznn...
-I .....nnstttttttttttttttttttttttttttttttttnn.....
-W ##............................................##.........
-W ##............................................##.........
-W ...######.######.######.##..##.######.#####.######.######
-W ##.######.######.######.##..##.##..##.#####.######.##..##
-W ##.##.....##..##.##..##.##..##.######.##......##...######
-W ##.##.....##..##.##..##.##..##.##.....##......##...##....
-W ##.######.######.##..##..####..######.##......####.######
-W ##.######.######.##..##...##...######.##......####.######
-W .........................................................
-W .........................................................
+P a 222 222 253
+P b 221 211 250
+P c 212 206 255
+P d 207 201 255
+P e 200 194 255
+P f 200 189 247
+P g 193 188 255
+P h 192 187 255
+P i 191 186 255
+P j 190 185 255
+P k 187 182 255
+P l 185 183 251
+P m 186 181 255
+P n 186 180 255
+P o 184 179 255
+P p 183 177 255
+P q 126 210 230
+P r 182 176 255
+P s 174 180 247
+P t 181 176 242
+P u 181 169 240
+P v 160 155 228
+P w 185 130 208
+P x 147 136 226
+P y 141 132 237
+P z 115 139 210
+P A 133 121 253
+P B 129 116 220
+P C 122 107 244
+P D 120 110 206
+P E 115 106 216
+P F 117 96 217
+P G 101 93 223
+P H 88 88 194
+P I 77 69 178
+P J 71 68 163
+P K 70 63 169
+P L 69 61 168
+P M 43 79 143
+P N 107 47 137
+P O 69 62 158
+P P 67 60 162
+P Q 66 59 160
+P R 66 61 145
+P S 63 57 155
+P T 62 56 150
+P U 60 55 143
+P V 60 54 146
+P W 58 53 142
+P X 52 58 121
+P Y 54 51 137
+P Z 55 48 145
+P 0 54 49 132
+P 1 38 43 115
+P 2 33 29 93
+P 3 6 23 63
+P 4 23 5 25
+P 5 0 1 5
+I ............deed............
+I ..........cccddcdb..........
+I ........dcaeegggeadd........
+I ......ccadgggggggjebdd......
+I .....bacggggghhhiijjebc.....
+I ...cccghghhhiijjjjjkkkdde...
+I ..caghhhiijjjjjkkkkmmnonce..
+I .ubeijjjjjjkkkkmmnnnooppkcv.
+I AyzuggjkkkkmmnnoooopprkguDKI
+I AyCDztgjmnnooooppprrohlDOSII
+I yyyyADvthmpppprrrrrjgxJZLIIK
+I BvM3AyBDvlkorrrrrngvHZQIIIIK
+I Bv455XAADDvmprrpitDZZLKKKKIK
+I By3XM55RyADzuoklzRZPKKKKKKIP
+I By2D3zq55HAEDvvJ0SPPPLLLLLIP
+I BAMMJqqq353ACERZPQQPPPPPLLKQ
+I BA1zCHqsvX51AERSSSSQQQQPPPKQ
+I EA3qaINwwNM5ABRZSSSSSSQQQQKS
+I EA2MqbwNww23CCRVTTTSSSSSSSLT
+I EA2X1ztZNfD3CCXZTTTTTTSSSSPT
+I EA3XsMqwFbt3CEXZVVVTTTTTTTPS
+I EAH513MdfDM2GEXYWWUVVVVTTTQT
+I .CAI333ONHM4GFXYWWWWWWVVVPT.
+I ..CACM344HaXGFX0YYYWWWWWPQ..
+I ...CCAG143H2GFX0YYYYYWSTS...
+I .....CCAHX55GGX00000USS.....
+I ......GGCCJJGGX0000TWV......
+I ........GGCGGGX10UYY........
+I ..........GGGGX00Y..........
+I ............GHX1............
+W ##............................................##...............
+W ##............................................##...............
+W ...######.######.######.##..##.######.#####.######.######.#####
+W ##.######.######.######.##..##.##..##.#####.######.##..##.#####
+W ##.##.....##..##.##..##.##..##.######.##......##...######.##...
+W ##.##.....##..##.##..##.##..##.##.....##......##...##.....##...
+W ##.######.######.##..##..####..######.##......####.######.##...
+W ##.######.######.##..##...##...######.##......####.######.##...
+W ...............................................................
+W ...............................................................
 EOF
     printf '%s%s' "$wrap" "$show"
 }
