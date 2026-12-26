@@ -1,0 +1,342 @@
+name: Build & Release Iconverter
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Install Linux Tk runtime
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk xvfb
+
+      - name: Sync dependencies
+        run: uv sync --locked --group dev
+
+      - name: Run test suite
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a uv run --no-sync pytest -q
+          else
+            uv run --no-sync pytest -q
+          fi
+        shell: bash
+
+  build-windows:
+    name: Build Windows Installer & Portable Zip
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Sync dependencies
+        run: uv sync --locked --group dev
+
+      - name: Read application version
+        id: version
+        shell: pwsh
+        run: |
+          $ver = uv run --no-sync python -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])"
+          echo "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Building Iconverter v$ver for Windows x64"
+
+      - name: Build Iconverter.exe with PyInstaller
+        shell: pwsh
+        run: |
+          $args = @(
+            "--noconfirm", "--clean", "--windowed", "--name", "Iconverter",
+            "--paths", "ModernTtk",
+            "--collect-all", "modernttk",
+            "--collect-all", "vtracer",
+            "--collect-all", "resvg_py"
+          )
+          if (Test-Path "icons\Icon_generator.ico") {
+            $args += @("--icon", "icons\Icon_generator.ico", "--add-data", "icons;icons")
+          }
+          $args += "icon_converter.py"
+          uv run --no-sync pyinstaller @args
+          if (-not (Test-Path "dist\Iconverter\Iconverter.exe")) { throw "Iconverter.exe not generated" }
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-artifacts | Out-Null
+          $ver = "${{ steps.version.outputs.version }}"
+          Compress-Archive -Path "dist\Iconverter\*" -DestinationPath "release-artifacts\Iconverter-$ver-windows-x64-portable.zip" -Force
+
+      - name: Compile Inno Setup installer (.exe)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          $ver = "${{ steps.version.outputs.version }}"
+          $isccArgs = @("/DAppVersion=$ver")
+          if (Test-Path "icons\Icon_generator.ico") {
+            $isccArgs += "/DAppIconFile=..\..\icons\Icon_generator.ico"
+          }
+          $isccArgs += "packaging\windows\iconverter.iss"
+          & $iscc @isccArgs
+          Get-ChildItem release-artifacts
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: iconverter-windows-x64
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS DMG (${{ matrix.arch }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Sync dependencies
+        run: uv sync --locked --group dev
+
+      - name: Read application version
+        id: version
+        run: |
+          VER="$(uv run --no-sync python -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Build Iconverter.app and DMG installer
+        run: |
+          set -euo pipefail
+          VER="${{ steps.version.outputs.version }}"
+          ARCH="${{ matrix.arch }}"
+          EXTRA=()
+          if [[ -f icons/Icon_generator.icns ]]; then
+            EXTRA+=(--icon icons/Icon_generator.icns --add-data "icons:icons")
+          fi
+          uv run --no-sync pyinstaller --noconfirm --clean --windowed --name Iconverter \
+            --paths ModernTtk --collect-all modernttk --collect-all vtracer --collect-all resvg_py \
+            "${EXTRA[@]}" icon_converter.py
+          test -d dist/Iconverter.app
+          plutil -lint dist/Iconverter.app/Contents/Info.plist
+          codesign --force --deep --sign - dist/Iconverter.app || true
+          mkdir -p release-artifacts
+          STAGE="$(mktemp -d)"
+          cp -R dist/Iconverter.app "$STAGE/Iconverter.app"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "Iconverter ${VER}" -srcfolder "$STAGE" -ov -format UDZO \
+            "release-artifacts/Iconverter-${VER}-macos-${ARCH}.dmg"
+          ls -lh release-artifacts
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: iconverter-macos-${{ matrix.arch }}
+          path: release-artifacts/*.dmg
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux AppImage, DEB & RPM
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk rpm desktop-file-utils curl
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Sync dependencies
+        run: uv sync --locked --group dev
+
+      - name: Read application version
+        id: version
+        run: |
+          VER="$(uv run --no-sync python -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Build Linux binary, AppImage, DEB, and RPM
+        run: |
+          set -euo pipefail
+          VER="${{ steps.version.outputs.version }}"
+          EXTRA=()
+          if [[ -d icons ]]; then EXTRA+=(--add-data "icons:icons"); fi
+          uv run --no-sync pyinstaller --noconfirm --clean --windowed --name iconverter \
+            --paths ModernTtk --collect-all modernttk --collect-all vtracer --collect-all resvg_py \
+            "${EXTRA[@]}" icon_converter.py
+
+          mkdir -p release-artifacts
+          cat > dist/iconverter.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Iconverter
+          Comment=Icon & Vector Studio — Raster to SVG and 12-Slot ICNS/ICO Converter
+          Exec=iconverter
+          Icon=iconverter
+          Terminal=false
+          Categories=Graphics;VectorGraphics;
+          EOF
+
+          # 1. AppImage
+          curl -fSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x /tmp/appimagetool
+          APPDIR="$(mktemp -d)/Iconverter.AppDir"
+          mkdir -p "$APPDIR/usr/lib/iconverter" "$APPDIR/usr/bin" "$APPDIR/usr/share/applications"
+          cp -a dist/iconverter/. "$APPDIR/usr/lib/iconverter/"
+          ln -s ../lib/iconverter/iconverter "$APPDIR/usr/bin/iconverter"
+          cp dist/iconverter.desktop "$APPDIR/iconverter.desktop"
+          cp dist/iconverter.desktop "$APPDIR/usr/share/applications/iconverter.desktop"
+          uv run --no-sync python -c "from PIL import Image; Image.new('RGBA', (256, 256), (6, 182, 212, 255)).save('$APPDIR/iconverter.png')"
+          cp "$APPDIR/iconverter.png" "$APPDIR/.DirIcon"
+          cat > "$APPDIR/AppRun" <<'EOF'
+          #!/usr/bin/env bash
+          HERE="$(dirname "$(readlink -f "${0}")")"
+          exec "$HERE/usr/lib/iconverter/iconverter" "$@"
+          EOF
+          chmod +x "$APPDIR/AppRun"
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 /tmp/appimagetool "$APPDIR" "release-artifacts/Iconverter-${VER}-linux-x86_64.AppImage"
+
+          # 2. DEB
+          DEB_ROOT="$(mktemp -d)/iconverter_${VER}_amd64"
+          mkdir -p "$DEB_ROOT/DEBIAN" "$DEB_ROOT/opt/iconverter" "$DEB_ROOT/usr/bin" "$DEB_ROOT/usr/share/applications" "$DEB_ROOT/usr/share/doc/iconverter"
+          cp -a dist/iconverter/. "$DEB_ROOT/opt/iconverter/"
+          printf '#!/usr/bin/env bash\nexec /opt/iconverter/iconverter "$@"\n' > "$DEB_ROOT/usr/bin/iconverter"
+          chmod 0755 "$DEB_ROOT/usr/bin/iconverter"
+          cp dist/iconverter.desktop "$DEB_ROOT/usr/share/applications/iconverter.desktop"
+          cp LICENSE "$DEB_ROOT/usr/share/doc/iconverter/copyright"
+          cat > "$DEB_ROOT/DEBIAN/control" <<EOF
+          Package: iconverter
+          Version: ${VER}
+          Section: graphics
+          Priority: optional
+          Architecture: amd64
+          Depends: hicolor-icon-theme
+          Maintainer: asteng88 <asteng88@msn.com>
+          Homepage: https://github.com/asteng88/Iconverter
+          Description: Icon & Vector Studio for raster-to-SVG and 12-slot ICNS/ICO conversion
+          EOF
+          dpkg-deb --build --root-owner-group "$DEB_ROOT" "release-artifacts/iconverter_${VER}_amd64.deb"
+
+          # 3. RPM
+          TOPDIR="$(mktemp -d)/rpmbuild"
+          mkdir -p "$TOPDIR"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cat > "$TOPDIR/SPECS/iconverter.spec" <<EOF
+          %global debug_package %{nil}
+          %global _build_id_links none
+          %global __brp_strip %{nil}
+          AutoReqProv: no
+          Name: iconverter
+          Version: ${VER}
+          Release: 1
+          Summary: Icon & Vector Studio for raster-to-SVG and 12-slot ICNS/ICO conversion
+          License: MIT
+          URL: https://github.com/asteng88/Iconverter
+          %description
+          Faithful raster-to-SVG studio reconstructing true gradients plus 12-slot Apple ICNS and Windows ICO bundles.
+          %install
+          install -d -m 0755 %{buildroot}/opt/iconverter %{buildroot}%{_bindir}
+          cp -a "${PWD}/dist/iconverter/." %{buildroot}/opt/iconverter/
+          printf '#!/usr/bin/env bash\nexec /opt/iconverter/iconverter "$@"\n' > %{buildroot}%{_bindir}/iconverter
+          chmod 0755 %{buildroot}%{_bindir}/iconverter
+          install -D -m 0644 "${PWD}/dist/iconverter.desktop" %{buildroot}%{_datadir}/applications/iconverter.desktop
+          install -D -m 0644 "${PWD}/LICENSE" %{buildroot}%{_datadir}/licenses/%{name}/LICENSE
+          %files
+          /opt/iconverter
+          %{_bindir}/iconverter
+          %{_datadir}/applications/iconverter.desktop
+          %{_datadir}/licenses/%{name}/LICENSE
+          EOF
+          rpmbuild -bb --define "_topdir ${TOPDIR}" --target x86_64 "$TOPDIR/SPECS/iconverter.spec"
+          cp "$(find "$TOPDIR/RPMS" -name '*.rpm' | head -n1)" "release-artifacts/iconverter-${VER}-1.x86_64.rpm"
+          ls -lh release-artifacts
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: iconverter-linux-x86_64
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: dist-release
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist-release/*
