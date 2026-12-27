@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.0.4] - 2026-12-26
+
+### Added
+- **Real-Time Live Design Mode & Finalize-on-Export**:
+  - Loading images and editing framing, background mode, smart transparency, square crop, trim padding, rounded corners, corner radius, border width, and border colour now render instantaneously (~5–25 ms, ~60 FPS slider dragging) without blocking on `vtracer` or rebuilding 12-slot `.ICNS` on every tweak.
+  - Clicking **Convert & Save (svg + icons)** (or **Finalize .SVG**) traces and draws the finalized pure-vector `.SVG` onto the preview canvas, populates PSNR/Similarity/SVG badges, and writes the checked output files.
+- **4-Stage `PipelineCache` & Lazy `.ICNS` Inspection**:
+  - Independently caches denoised crops (Stage 0), unframed base masters (Stage 1), pure-vector `.SVG` traces (Stage 2), vector/raster framing (Stage 3), and 12-slot `.ICNS` bundles (Stage 4).
+  - Changing rounded corners, corner radius, border width, border colour, or ICNS targets skips `vtracer` completely (`apply_svg_rounded_frame()` re-wraps cached vector SVG in `< 1 ms`).
+  - Switching to the **ICNS Multi-Size Inspector** tab lazily builds only Stage 4 without triggering SVG tracing.
+
+### Changed
+- **Analytical SDF Rounded Corners & Border**: Replaced 4× Pillow supersampled mask drawing in `apply_rounded_corners_and_border()` with a vectorized NumPy signed-distance-field (SDF) for crisp subpixel anti-aliasing at real-time speed.
+
+---
+
 ## [1.0.3] - 2026-11-16
 
 ### Added

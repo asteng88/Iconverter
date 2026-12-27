@@ -219,7 +219,7 @@ def _should_offload_native_gil() -> bool:
     return mtk.ModernSubprocessWorker.should_offload()
 
 
-__version__ = "1.0.3"
+__version__ = "1.0.4"
 GITHUB_OWNER = os.environ.get("ICONVERTER_GITHUB_OWNER", "asteng88")
 GITHUB_REPO = os.environ.get("ICONVERTER_GITHUB_REPO", "Iconverter")
 GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
@@ -507,6 +507,118 @@ class ConversionResult:
     elapsed_sec: float
     gradient_count: int = 0
     written_files: List[Path] = field(default_factory=list)
+    is_live_preview: bool = False
+    icns_finalized: bool = True
+
+
+def empty_icns_inspection() -> IcnsInspection:
+    """Return an empty IcnsInspection placeholder while ICNS build is deferred."""
+    return IcnsInspection(
+        total_bytes=0,
+        has_toc=False,
+        chunk_count=0,
+        slots=[],
+        verified_sizes=[],
+        images_by_size={},
+    )
+
+
+class PipelineCache:
+    """Thread-safe 4-stage cache separating preprocessing, SVG vectorization, framing, and ICNS encoding."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.denoise_key: Optional[Tuple[Any, ...]] = None
+        self.denoise_data: Optional[Tuple[np.ndarray, Tuple[int, int, int, int], Optional[Tuple[int, int, int]]]] = None
+
+        self.base_key: Optional[Tuple[Any, ...]] = None
+        self.base_data: Optional[Tuple[Image.Image, Optional[Tuple[int, int, int]], Tuple[int, int], Tuple[int, int, int, int]]] = None
+        self.base_square_icon_key: Optional[Tuple[Any, ...]] = None
+        self.base_square_icon: Optional[Image.Image] = None
+
+        self.svg_key: Optional[Tuple[Any, ...]] = None
+        self.svg_data: Optional[Tuple[str, Image.Image, int, int]] = None
+
+        self.icns_key: Optional[Tuple[Any, ...]] = None
+        self.icns_data: Optional[Tuple[bytes, IcnsInspection]] = None
+
+        self.svg_trace_count: int = 0
+        self.icns_build_count: int = 0
+
+    def clear(self) -> None:
+        with self._lock:
+            self.denoise_key = None
+            self.denoise_data = None
+            self.base_key = None
+            self.base_data = None
+            self.base_square_icon_key = None
+            self.base_square_icon = None
+            self.svg_key = None
+            self.svg_data = None
+            self.icns_key = None
+            self.icns_data = None
+
+    @staticmethod
+    def denoise_key_for(source_token: Any, opts: PrepareOptions) -> Tuple[Any, ...]:
+        return (source_token, opts.square_crop, bool(opts.clean_jpeg_noise))
+
+    @staticmethod
+    def base_key_for(source_token: Any, opts: PrepareOptions) -> Tuple[Any, ...]:
+        is_trans = opts.bg_mode == "transparent"
+        return (
+            source_token,
+            opts.bg_mode,
+            bool(opts.clean_jpeg_noise),
+            bool(opts.auto_trim),
+            round(float(opts.padding_pct), 2) if opts.auto_trim else 0.0,
+            bool(opts.deepen_diff) if is_trans else False,
+            round(float(opts.deepen_strength), 2) if (is_trans and opts.deepen_diff) else 0.0,
+            tuple(opts.picked_transparencies) if is_trans else (),
+            opts.square_crop,
+        )
+
+    @staticmethod
+    def svg_key_for(source_token: Any, p_opts: PrepareOptions, s_opts: SVGOptions) -> Tuple[Any, ...]:
+        return (
+            PipelineCache.base_key_for(source_token, p_opts),
+            s_opts.preset_key,
+            s_opts.mode,
+            s_opts.hierarchical,
+            int(s_opts.color_precision),
+            int(s_opts.layer_difference),
+            int(s_opts.filter_speckle),
+            int(s_opts.corner_threshold),
+            round(float(s_opts.length_threshold), 3),
+            int(s_opts.max_iterations),
+            int(s_opts.splice_threshold),
+            s_opts.simplify,
+            int(s_opts.path_precision),
+            int(s_opts.optimize),
+            round(float(s_opts.trace_scale), 3),
+            bool(s_opts.true_gradients),
+            bool(s_opts.clean_aa_lines),
+        )
+
+    @staticmethod
+    def icns_key_for(
+        source_token: Any,
+        p_opts: PrepareOptions,
+        icns_sizes: Optional[Sequence[int]],
+        small_icon_sharpen: bool,
+    ) -> Tuple[Any, ...]:
+        use_round = bool(p_opts.rounded_corners and p_opts.corner_radius_pct > 0.0)
+        use_border = bool(p_opts.rounded_border and p_opts.border_width_pct > 0.0)
+        sizes_eff = ICNS_TIERS if icns_sizes is None else icns_sizes
+        return (
+            PipelineCache.base_key_for(source_token, p_opts),
+            use_round,
+            round(float(p_opts.corner_radius_pct), 2) if use_round else 0.0,
+            use_border,
+            round(float(p_opts.border_width_pct), 2) if use_border else 0.0,
+            tuple(int(c) for c in p_opts.border_color_rgb[:3]) if use_border else (0, 0, 0),
+            tuple(sorted(set(int(s) for s in sizes_eff))),
+            bool(small_icon_sharpen),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1090,155 +1202,218 @@ def apply_rounded_corners_and_border(
     border_width_pct: float = 3.0,
     border_color_rgb: Tuple[int, int, int] = (76, 194, 255),
 ) -> Image.Image:
-    """Apply smooth 4x-supersampled rounded corners and/or a custom-colored inward border."""
+    """Apply fast analytical-SDF anti-aliased rounded corners and/or a custom-colored inward border."""
     use_round = bool(rounded_corners and corner_radius_pct > 0.0)
     use_border = bool(rounded_border and border_width_pct > 0.0)
     if not use_round and not use_border:
         return im.convert("RGBA")
 
     rgba = im.convert("RGBA")
-    w, h = rgba.size
+    arr = np.array(rgba, dtype=np.uint8)
+    h, w = arr.shape[:2]
     min_dim = float(min(w, h))
     rad_pct = float(np.clip(corner_radius_pct, 0.0, 50.0)) if use_round else 0.0
     bw_pct = float(np.clip(border_width_pct, 0.5, 25.0)) if use_border else 0.0
 
-    ss = 4
-    w4, h4 = w * ss, h * ss
-    r4 = int(round(min_dim * (rad_pct / 100.0) * ss))
+    r = min_dim * (rad_pct / 100.0)
+    hx = 0.5 * w
+    hy = 0.5 * h
+    px = np.abs((np.arange(w, dtype=np.float32) + 0.5) - hx)[None, :]
+    py = np.abs((np.arange(h, dtype=np.float32) + 0.5) - hy)[:, None]
+    qx = px - (hx - r)
+    qy = py - (hy - r)
 
-    outer_4x = Image.new("L", (w4, h4), 0)
-    d_outer = ImageDraw.Draw(outer_4x)
-    if r4 > 0:
-        d_outer.rounded_rectangle([0, 0, w4 - 1, h4 - 1], radius=r4, fill=255)
-    else:
-        d_outer.rectangle([0, 0, w4 - 1, h4 - 1], fill=255)
-    outer_mask = outer_4x.resize((w, h), Image.Resampling.LANCZOS)
+    # Exact signed distance field for rounded rectangle (also exact for sharp rectangle when r == 0)
+    out_x = np.maximum(qx, 0.0)
+    out_y = np.maximum(qy, 0.0)
+    d_out = np.hypot(out_x, out_y) + np.minimum(np.maximum(qx, qy), 0.0) - r
+    a_out = np.clip(0.5 - d_out, 0.0, 1.0)
 
-    out = rgba.copy()
-    if r4 > 0:
-        orig_a = out.getchannel("A")
-        out.putalpha(ImageChops.multiply(orig_a, outer_mask))
+    dst_rgb = arr[..., :3].astype(np.float32)
+    dst_a = arr[..., 3].astype(np.float32) * (1.0 / 255.0)
+    if use_round:
+        dst_a = dst_a * a_out
 
     if use_border:
-        bw4 = max(ss, int(round(min_dim * (bw_pct / 100.0) * ss)))
-        inner_4x = Image.new("L", (w4, h4), 0)
-        if w4 - 2 * bw4 > 1 and h4 - 2 * bw4 > 1:
-            d_inner = ImageDraw.Draw(inner_4x)
-            r_in4 = max(0, r4 - bw4)
-            if r_in4 > 0:
-                d_inner.rounded_rectangle([bw4, bw4, w4 - 1 - bw4, h4 - 1 - bw4], radius=r_in4, fill=255)
-            else:
-                d_inner.rectangle([bw4, bw4, w4 - 1 - bw4, h4 - 1 - bw4], fill=255)
-        ring_4x = ImageChops.subtract(outer_4x, inner_4x)
-        ring_mask = ring_4x.resize((w, h), Image.Resampling.LANCZOS)
-        br, bg_c, bb = (int(np.clip(c, 0, 255)) for c in border_color_rgb[:3])
-        border_layer = Image.new("RGBA", (w, h), (br, bg_c, bb, 0))
-        border_layer.putalpha(ring_mask)
-        out = Image.alpha_composite(out, border_layer)
+        bw = max(1.0, min_dim * (bw_pct / 100.0))
+        a_in = np.clip(0.5 - (d_out + bw), 0.0, 1.0)
+        src_a = np.clip(a_out - a_in, 0.0, 1.0)
+        br, bg_c, bb = (float(int(np.clip(c, 0, 255))) for c in border_color_rgb[:3])
+        inv_src = 1.0 - src_a
+        out_a = src_a + dst_a * inv_src
+        denom = np.maximum(out_a, 1e-6)
+        w_dst = dst_a * inv_src
+        out_r = (br * src_a + dst_rgb[..., 0] * w_dst) / denom
+        out_g = (bg_c * src_a + dst_rgb[..., 1] * w_dst) / denom
+        out_b = (bb * src_a + dst_rgb[..., 2] * w_dst) / denom
+        out_arr = np.empty_like(arr)
+        out_arr[..., 0] = np.clip(np.round(out_r), 0, 255).astype(np.uint8)
+        out_arr[..., 1] = np.clip(np.round(out_g), 0, 255).astype(np.uint8)
+        out_arr[..., 2] = np.clip(np.round(out_b), 0, 255).astype(np.uint8)
+        out_arr[..., 3] = np.clip(np.round(out_a * 255.0), 0, 255).astype(np.uint8)
+        return Image.fromarray(out_arr, mode="RGBA")
 
-    return out
+    out_arr = arr.copy()
+    out_arr[..., 3] = np.clip(np.round(dst_a * 255.0), 0, 255).astype(np.uint8)
+    return Image.fromarray(out_arr, mode="RGBA")
 
 
-def prepare_master_image(source_rgba: Image.Image, opts: PrepareOptions) -> PreparedMaster:
-    """Preprocess source artwork according to square crop, background mode, denoising, and trim options."""
-    src = source_rgba.convert("RGBA")
-    arr = np.array(src, dtype=np.uint8)
+def prepare_master_image(
+    source_rgba: Image.Image,
+    opts: PrepareOptions,
+    *,
+    cache: Optional[PipelineCache] = None,
+    source_token: Any = None,
+    include_square_icon: bool = True,
+) -> PreparedMaster:
+    """Preprocess source artwork according to square crop, background mode, denoising, trim, and framing options."""
+    src = source_rgba.convert("RGBA") if source_rgba.mode != "RGBA" else source_rgba
     orig_size = src.size
     orig_w, orig_h = orig_size
+    tok = source_token if source_token is not None else id(source_rgba)
+
+    unframed_im: Optional[Image.Image] = None
+    border_rgb: Optional[Tuple[int, int, int]] = None
     crop_box: Tuple[int, int, int, int] = (0, 0, orig_w, orig_h)
-    eff_opts = opts
+    base_key = PipelineCache.base_key_for(tok, opts) if cache is not None else None
 
-    if opts.square_crop is not None:
-        cx0, cy0, cx1, cy1 = normalize_square_crop(opts.square_crop, orig_w, orig_h, min_side=1)
-        arr = arr[cy0:cy1, cx0:cx1].copy()
-        crop_box = (cx0, cy0, cx1, cy1)
-        cw = cx1 - cx0
-        ch = cy1 - cy0
-        if opts.picked_transparencies:
-            remapped: List[TransparencyPick] = []
-            for pick in opts.picked_transparencies:
-                sx = pick.x_norm * max(orig_w - 1, 1)
-                sy = pick.y_norm * max(orig_h - 1, 1)
-                rx_i = int(round(sx))
-                ry_i = int(round(sy))
-                if cx0 <= rx_i < cx1 and cy0 <= ry_i < cy1:
-                    remapped.append(
-                        TransparencyPick(
-                            x_norm=float(np.clip((sx - cx0) / max(cw - 1, 1), 0.0, 1.0)),
-                            y_norm=float(np.clip((sy - cy0) / max(ch - 1, 1), 0.0, 1.0)),
-                            rgb=pick.rgb,
-                            tolerance=pick.tolerance,
+    if cache is not None and base_key is not None:
+        with cache._lock:
+            if cache.base_key == base_key and cache.base_data is not None:
+                unframed_im, border_rgb, orig_size, crop_box = cache.base_data
+
+    if unframed_im is None:
+        eff_opts = opts
+        if opts.square_crop is not None:
+            cx0, cy0, cx1, cy1 = normalize_square_crop(opts.square_crop, orig_w, orig_h, min_side=1)
+            crop_box = (cx0, cy0, cx1, cy1)
+            cw = cx1 - cx0
+            ch = cy1 - cy0
+            if opts.picked_transparencies:
+                remapped: List[TransparencyPick] = []
+                for pick in opts.picked_transparencies:
+                    sx = pick.x_norm * max(orig_w - 1, 1)
+                    sy = pick.y_norm * max(orig_h - 1, 1)
+                    rx_i = int(round(sx))
+                    ry_i = int(round(sy))
+                    if cx0 <= rx_i < cx1 and cy0 <= ry_i < cy1:
+                        remapped.append(
+                            TransparencyPick(
+                                x_norm=float(np.clip((sx - cx0) / max(cw - 1, 1), 0.0, 1.0)),
+                                y_norm=float(np.clip((sy - cy0) / max(ch - 1, 1), 0.0, 1.0)),
+                                rgb=pick.rgb,
+                                tolerance=pick.tolerance,
+                            )
                         )
-                    )
-            eff_opts = replace(opts, picked_transparencies=tuple(remapped))
+                eff_opts = replace(opts, picked_transparencies=tuple(remapped))
 
-    if eff_opts.clean_jpeg_noise:
-        arr[..., :3] = _apply_flat_jpeg_denoise(arr[..., :3])
+        denoise_key = PipelineCache.denoise_key_for(tok, opts) if cache is not None else None
+        cached_arr: Optional[np.ndarray] = None
+        if cache is not None and denoise_key is not None:
+            with cache._lock:
+                if cache.denoise_key == denoise_key and cache.denoise_data is not None:
+                    cached_arr, crop_box, border_rgb = cache.denoise_data
+                    arr = cached_arr.copy()
 
-    border_rgb = _detect_uniform_border_rgb(arr)
+        if cached_arr is None:
+            arr = np.array(src, dtype=np.uint8)
+            if opts.square_crop is not None:
+                cx0, cy0, cx1, cy1 = crop_box
+                arr = arr[cy0:cy1, cx0:cx1].copy()
+            if eff_opts.clean_jpeg_noise:
+                arr[..., :3] = _apply_flat_jpeg_denoise(arr[..., :3])
+            border_rgb = _detect_uniform_border_rgb(arr)
+            if cache is not None and denoise_key is not None:
+                with cache._lock:
+                    cache.denoise_key = denoise_key
+                    cache.denoise_data = (arr.copy(), crop_box, border_rgb)
 
-    if eff_opts.bg_mode == "faithful":
-        if border_rgb is not None:
-            bg_vec = np.array(border_rgb, dtype=np.float32)
-            dist = np.linalg.norm(arr[..., :3].astype(np.float32) - bg_vec, axis=2)
-            ext_mask = _edge_connected_mask(dist <= 2.5)
-            arr[ext_mask, 0] = border_rgb[0]
-            arr[ext_mask, 1] = border_rgb[1]
-            arr[ext_mask, 2] = border_rgb[2]
-            arr[ext_mask, 3] = 255
-    elif eff_opts.bg_mode == "transparent":
-        arr = _apply_smart_transparency_matte(arr, border_rgb, eff_opts)
-    elif eff_opts.bg_mode == "squircle":
-        if border_rgb is not None:
-            bg_vec = np.array(border_rgb, dtype=np.float32)
-            dist = np.linalg.norm(arr[..., :3].astype(np.float32) - bg_vec, axis=2)
-            ext_mask = _edge_connected_mask(dist <= 2.5)
-            arr[ext_mask, 0] = border_rgb[0]
-            arr[ext_mask, 1] = border_rgb[1]
-            arr[ext_mask, 2] = border_rgb[2]
+        if eff_opts.bg_mode == "faithful":
+            if border_rgb is not None:
+                bg_vec = np.array(border_rgb, dtype=np.float32)
+                dist = np.linalg.norm(arr[..., :3].astype(np.float32) - bg_vec, axis=2)
+                ext_mask = _edge_connected_mask(dist <= 2.5)
+                arr[ext_mask, 0] = border_rgb[0]
+                arr[ext_mask, 1] = border_rgb[1]
+                arr[ext_mask, 2] = border_rgb[2]
+                arr[ext_mask, 3] = 255
+        elif eff_opts.bg_mode == "transparent":
+            arr = _apply_smart_transparency_matte(arr, border_rgb, eff_opts)
+        elif eff_opts.bg_mode == "squircle":
+            if border_rgb is not None:
+                bg_vec = np.array(border_rgb, dtype=np.float32)
+                dist = np.linalg.norm(arr[..., :3].astype(np.float32) - bg_vec, axis=2)
+                ext_mask = _edge_connected_mask(dist <= 2.5)
+                arr[ext_mask, 0] = border_rgb[0]
+                arr[ext_mask, 1] = border_rgb[1]
+                arr[ext_mask, 2] = border_rgb[2]
 
-    if eff_opts.auto_trim:
-        arr, rel_box = _trim_margins(arr, border_rgb, eff_opts.padding_pct)
-        crop_box = (
-            crop_box[0] + rel_box[0],
-            crop_box[1] + rel_box[1],
-            crop_box[0] + rel_box[2],
-            crop_box[1] + rel_box[3],
-        )
+        if eff_opts.auto_trim:
+            arr, rel_box = _trim_margins(arr, border_rgb, eff_opts.padding_pct)
+            crop_box = (
+                crop_box[0] + rel_box[0],
+                crop_box[1] + rel_box[1],
+                crop_box[0] + rel_box[2],
+                crop_box[1] + rel_box[3],
+            )
 
-    out_im = Image.fromarray(arr, mode="RGBA")
-    if eff_opts.bg_mode == "squircle":
-        out_im = _apply_squircle_badge(out_im, border_rgb or (255, 255, 255))
+        unframed_im = Image.fromarray(arr, mode="RGBA")
+        if eff_opts.bg_mode == "squircle":
+            unframed_im = _apply_squircle_badge(unframed_im, border_rgb or (255, 255, 255))
 
-    unframed_im = out_im
-    use_round = bool(eff_opts.rounded_corners and eff_opts.corner_radius_pct > 0.0)
-    use_border = bool(eff_opts.rounded_border and eff_opts.border_width_pct > 0.0)
+        if cache is not None and base_key is not None:
+            with cache._lock:
+                cache.base_key = base_key
+                cache.base_data = (unframed_im, border_rgb, orig_size, crop_box)
+                if cache.base_square_icon_key != base_key:
+                    cache.base_square_icon_key = None
+                    cache.base_square_icon = None
+
+    use_round = bool(opts.rounded_corners and opts.corner_radius_pct > 0.0)
+    use_border = bool(opts.rounded_border and opts.border_width_pct > 0.0)
     if use_round or use_border:
         out_im = apply_rounded_corners_and_border(
             unframed_im,
             rounded_corners=use_round,
-            corner_radius_pct=eff_opts.corner_radius_pct,
+            corner_radius_pct=opts.corner_radius_pct,
             rounded_border=use_border,
-            border_width_pct=eff_opts.border_width_pct,
-            border_color_rgb=eff_opts.border_color_rgb,
+            border_width_pct=opts.border_width_pct,
+            border_color_rgb=opts.border_color_rgb,
         )
+    else:
+        out_im = unframed_im
 
     has_transparency = bool(np.any(np.asarray(out_im.getchannel("A")) < 252))
-    square_icon = make_square_icon_master(
-        unframed_im if (use_round or use_border) else out_im,
-        bg_mode=opts.bg_mode,
-        border_rgb=border_rgb,
-        min_size=1024,
-    )
-    if use_round or use_border:
-        square_icon = apply_rounded_corners_and_border(
-            square_icon,
-            rounded_corners=use_round,
-            corner_radius_pct=eff_opts.corner_radius_pct,
-            rounded_border=use_border,
-            border_width_pct=eff_opts.border_width_pct,
-            border_color_rgb=eff_opts.border_color_rgb,
-        )
+    if include_square_icon:
+        base_sq: Optional[Image.Image] = None
+        if cache is not None and base_key is not None:
+            with cache._lock:
+                if cache.base_square_icon_key == base_key and cache.base_square_icon is not None:
+                    base_sq = cache.base_square_icon
+        if base_sq is None:
+            base_sq = make_square_icon_master(
+                unframed_im,
+                bg_mode=opts.bg_mode,
+                border_rgb=border_rgb,
+                min_size=1024,
+            )
+            if cache is not None and base_key is not None:
+                with cache._lock:
+                    cache.base_square_icon_key = base_key
+                    cache.base_square_icon = base_sq
+        if use_round or use_border:
+            square_icon = apply_rounded_corners_and_border(
+                base_sq,
+                rounded_corners=use_round,
+                corner_radius_pct=opts.corner_radius_pct,
+                rounded_border=use_border,
+                border_width_pct=opts.border_width_pct,
+                border_color_rgb=opts.border_color_rgb,
+            )
+        else:
+            square_icon = base_sq
+    else:
+        square_icon = out_im
 
     return PreparedMaster(
         image=out_im,
@@ -1249,10 +1424,10 @@ def prepare_master_image(source_rgba: Image.Image, opts: PrepareOptions) -> Prep
         crop_box=crop_box,
         unframed_image=unframed_im,
         rounded_corners=use_round,
-        corner_radius_pct=float(eff_opts.corner_radius_pct) if use_round else 0.0,
+        corner_radius_pct=float(opts.corner_radius_pct) if use_round else 0.0,
         rounded_border=use_border,
-        border_width_pct=float(eff_opts.border_width_pct) if use_border else 0.0,
-        border_color_rgb=tuple(int(c) for c in eff_opts.border_color_rgb[:3]),
+        border_width_pct=float(opts.border_width_pct) if use_border else 0.0,
+        border_color_rgb=tuple(int(c) for c in opts.border_color_rgb[:3]),
     )
 
 
@@ -1899,13 +2074,84 @@ def _upscale_and_dealias_for_trace(
     return up_rgb
 
 
-def convert_image_to_svg(
+def apply_svg_rounded_frame(
+    base_svg: str,
+    *,
+    rounded_corners: bool,
+    corner_radius_pct: float = 18.0,
+    rounded_border: bool = False,
+    border_width_pct: float = 3.0,
+    border_color_rgb: Tuple[int, int, int] = (76, 194, 255),
+) -> str:
+    """Wrap an unframed pure-vector SVG string with rounded <clipPath> and/or custom-colored <rect> border."""
+    use_round = bool(rounded_corners and corner_radius_pct > 0.0)
+    use_border = bool(rounded_border and border_width_pct > 0.0)
+    if not use_round and not use_border:
+        return base_svg
+
+    svg_open_pos = base_svg.find("<svg")
+    if svg_open_pos < 0:
+        return base_svg
+    root_end = base_svg.find(">", svg_open_pos) + 1
+    close_pos = base_svg.rfind("</svg>")
+    if root_end <= 0 or close_pos <= root_end:
+        return base_svg
+
+    root_tag = base_svg[svg_open_pos:root_end]
+    vb_m = re.search(r'viewBox="0\s+0\s+([0-9.]+)\s+([0-9.]+)"', root_tag)
+    w_m = re.search(r'width="([0-9.]+)"', root_tag)
+    if vb_m:
+        tw_f = float(vb_m.group(1))
+        th_f = float(vb_m.group(2))
+        tw_str, th_str = vb_m.group(1), vb_m.group(2)
+    else:
+        tw_f = float(w_m.group(1)) if w_m else 1024.0
+        th_f = tw_f
+        tw_str, th_str = f"{tw_f:g}", f"{th_f:g}"
+    orig_w_f = float(w_m.group(1)) if w_m else tw_f
+    scale = max(1.0, tw_f / max(orig_w_f, 1.0))
+
+    min_t = float(min(tw_f, th_f))
+    rad_pct = float(np.clip(corner_radius_pct, 0.0, 50.0)) if use_round else 0.0
+    r_t = min_t * (rad_pct / 100.0)
+    clip_xml = (
+        f'<clipPath id="svg-rounded-clip">'
+        f'<rect x="0" y="0" width="{tw_str}" height="{th_str}" rx="{r_t:.2f}" ry="{r_t:.2f}"/>'
+        f"</clipPath>\n"
+    )
+    round_border_xml = ""
+    if use_border:
+        bw_pct = float(np.clip(border_width_pct, 0.5, 25.0))
+        bw_t = max(scale, min_t * (bw_pct / 100.0))
+        br, bg_c, bb = (int(np.clip(c, 0, 255)) for c in border_color_rgb[:3])
+        border_hex = f"#{br:02X}{bg_c:02X}{bb:02X}"
+        round_border_xml = (
+            f'\n<rect id="svg-rounded-border" x="0" y="0" width="{tw_str}" height="{th_str}" '
+            f'rx="{r_t:.2f}" ry="{r_t:.2f}" fill="none" stroke="{border_hex}" '
+            f'stroke-width="{2.0 * bw_t:.2f}"/>'
+        )
+
+    inner = base_svg[root_end:close_pos]
+    defs_m = re.search(r"<defs>\s*(.*?)\s*</defs>", inner, flags=re.DOTALL)
+    if defs_m:
+        defs_inner = defs_m.group(1)
+        body_part = inner[: defs_m.start()] + inner[defs_m.end() :]
+        defs_block = f"\n<defs>\n{defs_inner}\n{clip_xml}</defs>"
+    else:
+        body_part = inner
+        defs_block = f"\n<defs>\n{clip_xml}</defs>"
+
+    wrapped_body = f'\n<g clip-path="url(#svg-rounded-clip)">{body_part}{round_border_xml}\n</g>'
+    return base_svg[:root_end] + defs_block + wrapped_body + "\n</svg>\n"
+
+
+def _convert_unframed_image_to_base_svg(
     prepared: PreparedMaster,
     opts: SVGOptions,
     *,
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> str:
-    """Convert a prepared RGBA master into a pure-vector scalable SVG string."""
+    """Convert the unframed RGBA master into a pure-vector scalable SVG string (Stage 2)."""
     use_round_vec = bool(prepared.rounded_corners or prepared.rounded_border)
     img = (
         prepared.unframed_image
@@ -2107,28 +2353,7 @@ def convert_image_to_svg(
         base_bg_hex=base_bg_hex,
     )
 
-    round_border_xml = ""
-    if use_round_vec:
-        min_t = float(min(tw, th))
-        rad_pct = float(np.clip(prepared.corner_radius_pct, 0.0, 50.0)) if prepared.rounded_corners else 0.0
-        r_t = min_t * (rad_pct / 100.0)
-        all_defs.append(
-            f'<clipPath id="svg-rounded-clip">'
-            f'<rect x="0" y="0" width="{tw}" height="{th}" rx="{r_t:.2f}" ry="{r_t:.2f}"/>'
-            f'</clipPath>\n'
-        )
-        if prepared.rounded_border and prepared.border_width_pct > 0.0:
-            bw_pct = float(np.clip(prepared.border_width_pct, 0.5, 25.0))
-            bw_t = max(scale, min_t * (bw_pct / 100.0))
-            br, bg_c, bb = (int(np.clip(c, 0, 255)) for c in prepared.border_color_rgb[:3])
-            border_hex = f"#{br:02X}{bg_c:02X}{bb:02X}"
-            round_border_xml = (
-                f'\n<rect id="svg-rounded-border" x="0" y="0" width="{tw}" height="{th}" '
-                f'rx="{r_t:.2f}" ry="{r_t:.2f}" fill="none" stroke="{border_hex}" '
-                f'stroke-width="{2.0 * bw_t:.2f}"/>'
-            )
-
-    if grad_overlays or all_defs or use_round_vec:
+    if grad_overlays or all_defs:
         root_end = svg_out.find(">", svg_out.find("<svg")) + 1
         close_pos = svg_out.rfind("</svg>")
         inner_body = svg_out[root_end:close_pos]
@@ -2136,11 +2361,27 @@ def convert_image_to_svg(
         content_block = inner_body + ("\n" + "\n".join(grad_overlays) if grad_overlays else "")
         if alpha_mask_xml is not None:
             content_block = f'\n<g mask="url(#svg-alpha-matte)">{content_block}\n</g>'
-        if use_round_vec:
-            content_block = f'\n<g clip-path="url(#svg-rounded-clip)">{content_block}{round_border_xml}\n</g>'
         svg_out = svg_out[:root_end] + defs_block + content_block + "\n</svg>\n"
 
     return svg_out
+
+
+def convert_image_to_svg(
+    prepared: PreparedMaster,
+    opts: SVGOptions,
+    *,
+    progress_cb: Optional[Callable[[float, str], None]] = None,
+) -> str:
+    """Convert a prepared RGBA master into a pure-vector scalable SVG string."""
+    base_svg = _convert_unframed_image_to_base_svg(prepared, opts, progress_cb=progress_cb)
+    return apply_svg_rounded_frame(
+        base_svg,
+        rounded_corners=prepared.rounded_corners,
+        corner_radius_pct=prepared.corner_radius_pct,
+        rounded_border=prepared.rounded_border,
+        border_width_pct=prepared.border_width_pct,
+        border_color_rgb=prepared.border_color_rgb,
+    )
 
 
 def render_svg_to_pil(svg_text: str, width: Optional[int] = None, height: Optional[int] = None) -> Image.Image:
@@ -2578,6 +2819,10 @@ def run_conversion(
     write_icns: bool = True,
     write_ico: bool = False,
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    cache: Optional[PipelineCache] = None,
+    source_token: Any = None,
+    force_retrace: bool = False,
+    build_icns: bool = True,
 ) -> ConversionResult:
     """Execute end-to-end preprocessing, SVG vectorization, ICNS assembly, and optional file export."""
     t0 = time.perf_counter()
@@ -2597,27 +2842,113 @@ def run_conversion(
         src_im = load_source_image(src_path)
         default_stem = src_path.stem
 
-    prepared = prepare_master_image(src_im, p_opts)
+    tok = source_token if source_token is not None else id(source_path)
+    need_square_icon = bool(build_icns or (out_dir is not None and (write_icns or write_ico)))
+    prepared = prepare_master_image(
+        src_im,
+        p_opts,
+        cache=cache,
+        source_token=tok,
+        include_square_icon=need_square_icon,
+    )
 
-    svg_text = convert_image_to_svg(prepared, s_opts, progress_cb=_prog)
+    svg_key = PipelineCache.svg_key_for(tok, p_opts, s_opts) if cache is not None else None
+    cached_svg: Optional[Tuple[str, Image.Image, int, int]] = None
+    if cache is not None and svg_key is not None and not force_retrace:
+        with cache._lock:
+            if cache.svg_key == svg_key and cache.svg_data is not None:
+                cached_svg = cache.svg_data
 
-    _prog(66, "Rasterizing .SVG & measuring fidelity...")
-    svg_rendered = render_svg_to_pil(svg_text, width=prepared.image.width, height=prepared.image.height)
+    if cached_svg is not None:
+        base_svg_text, base_svg_rendered, _base_paths, gradient_count = cached_svg
+        _prog(66, "Applying vector rounded corners & border to cached .SVG...")
+        svg_text = apply_svg_rounded_frame(
+            base_svg_text,
+            rounded_corners=prepared.rounded_corners,
+            corner_radius_pct=prepared.corner_radius_pct,
+            rounded_border=prepared.rounded_border,
+            border_width_pct=prepared.border_width_pct,
+            border_color_rgb=prepared.border_color_rgb,
+        )
+        svg_rendered = apply_rounded_corners_and_border(
+            base_svg_rendered,
+            rounded_corners=prepared.rounded_corners,
+            corner_radius_pct=prepared.corner_radius_pct,
+            rounded_border=prepared.rounded_border,
+            border_width_pct=prepared.border_width_pct,
+            border_color_rgb=prepared.border_color_rgb,
+        )
+    else:
+        base_svg_text = _convert_unframed_image_to_base_svg(prepared, s_opts, progress_cb=_prog)
+        _prog(66, "Rasterizing .SVG & measuring fidelity...")
+        base_svg_rendered = render_svg_to_pil(
+            base_svg_text,
+            width=prepared.image.width,
+            height=prepared.image.height,
+        )
+        base_paths = len(re.findall(r"<path\b", base_svg_text))
+        gradient_count = len(re.findall(r"<(?:linear|radial)Gradient\b", base_svg_text)) + len(
+            re.findall(r'<filter\s+id="gb_', base_svg_text)
+        )
+        if cache is not None and svg_key is not None:
+            with cache._lock:
+                cache.svg_key = svg_key
+                cache.svg_data = (base_svg_text, base_svg_rendered, base_paths, gradient_count)
+                cache.svg_trace_count += 1
+
+        svg_text = apply_svg_rounded_frame(
+            base_svg_text,
+            rounded_corners=prepared.rounded_corners,
+            corner_radius_pct=prepared.corner_radius_pct,
+            rounded_border=prepared.rounded_border,
+            border_width_pct=prepared.border_width_pct,
+            border_color_rgb=prepared.border_color_rgb,
+        )
+        if prepared.rounded_corners or prepared.rounded_border:
+            svg_rendered = render_svg_to_pil(
+                svg_text,
+                width=prepared.image.width,
+                height=prepared.image.height,
+            )
+        else:
+            svg_rendered = base_svg_rendered
+
     psnr_db, sim_pct, path_count, svg_len = compute_fidelity_metrics(
         prepared.image, svg_rendered, svg_text
     )
-    gradient_count = len(re.findall(r"<(?:linear|radial)Gradient\b", svg_text)) + len(
-        re.findall(r'<filter\s+id="gb_', svg_text)
-    )
 
-    icns_bytes = build_icns_bytes(
-        prepared.square_icon,
-        enabled_sizes=icns_sizes,
-        small_icon_sharpen=small_icon_sharpen,
-        progress_cb=_prog,
-    )
-    _prog(97, "Verifying 12-slot .ICNS payload...")
-    inspection = inspect_icns(icns_bytes)
+    icns_bytes = b""
+    inspection = empty_icns_inspection()
+    icns_finalized = False
+    if build_icns or (out_dir is not None and write_icns):
+        icns_key = (
+            PipelineCache.icns_key_for(tok, p_opts, icns_sizes, small_icon_sharpen)
+            if cache is not None
+            else None
+        )
+        cached_icns: Optional[Tuple[bytes, IcnsInspection]] = None
+        if cache is not None and icns_key is not None and not force_retrace:
+            with cache._lock:
+                if cache.icns_key == icns_key and cache.icns_data is not None:
+                    cached_icns = cache.icns_data
+        if cached_icns is not None:
+            icns_bytes, inspection = cached_icns
+            _prog(97, "Reused verified 12-slot .ICNS payload...")
+        else:
+            icns_bytes = build_icns_bytes(
+                prepared.square_icon,
+                enabled_sizes=icns_sizes,
+                small_icon_sharpen=small_icon_sharpen,
+                progress_cb=_prog,
+            )
+            _prog(97, "Verifying 12-slot .ICNS payload...")
+            inspection = inspect_icns(icns_bytes)
+            if cache is not None and icns_key is not None:
+                with cache._lock:
+                    cache.icns_key = icns_key
+                    cache.icns_data = (icns_bytes, inspection)
+                    cache.icns_build_count += 1
+        icns_finalized = True
 
     written: List[Path] = []
     if out_dir is not None:
@@ -2652,6 +2983,8 @@ def run_conversion(
         elapsed_sec=time.perf_counter() - t0,
         gradient_count=gradient_count,
         written_files=written,
+        is_live_preview=False,
+        icns_finalized=icns_finalized,
     )
 
 
@@ -3606,13 +3939,18 @@ class IconConverterApp:
 
         self._source_path: Optional[Path] = None
         self._source_image: Optional[Image.Image] = None
+        self._source_token: int = 0
+        self._pipeline_cache: PipelineCache = PipelineCache()
         self._last_result: Optional[ConversionResult] = None
         self._worker_busy = False
+        self._icns_worker_busy = False
         self._pending_refresh = False
         self._debounce_job: Optional[str] = None
+        self._undo_commit_job: Optional[str] = None
         self._poll_job: Optional[str] = None
         self._ui_queue: queue.Queue[Tuple[Any, ...]] = queue.Queue()
         self._syncing_preset = False
+        self._active_tab_title: str = "Original vs Vector .SVG"
 
         # Interactive comparison zoom, pan, square crop & transparency picker state
         self._zoom_mode: str = "Fit"
@@ -3898,7 +4236,7 @@ class IconConverterApp:
 
         self.btn_preview = mtk.Button(
             btn_row,
-            text="Update Preview",
+            text="Finalize .SVG",
             icon="refresh",
             bootstyle="primary-outline",
             padx=12,
@@ -3937,6 +4275,8 @@ class IconConverterApp:
         kpi_bar.pack(fill="x", pady=(0, 8))
         self.badge_source = mtk.Badge(kpi_bar, text="Source: --", bootstyle="secondary")
         self.badge_source.pack(side="left", padx=(0, 6))
+        self.badge_mode = mtk.Badge(kpi_bar, text="Live Design", bootstyle="info-subtle")
+        self.badge_mode.pack(side="left", padx=(0, 6))
         self.badge_psnr = mtk.Badge(kpi_bar, text="PSNR: --", bootstyle="primary")
         self.badge_psnr.pack(side="left", padx=(0, 6))
         self.badge_sim = mtk.Badge(kpi_bar, text="Similarity: --", bootstyle="success")
@@ -3951,7 +4291,12 @@ class IconConverterApp:
         self.badge_slots.pack(side="left")
 
         # Notebook Tabs
-        self.notebook = mtk.Notebook(right_col, variant="pills", bootstyle="primary")
+        self.notebook = mtk.Notebook(
+            right_col,
+            variant="pills",
+            bootstyle="primary",
+            on_tab_change=self._on_tab_changed,
+        )
         self.notebook.pack(fill="both", expand=True)
 
         tab_cmp = self.notebook.add("Original vs Vector .SVG")
@@ -4449,7 +4794,7 @@ class IconConverterApp:
         self.canvas_orig = tk.Canvas(left_box.body, bd=0, highlightthickness=0, cursor="fleur")
         self.canvas_orig.pack(fill="both", expand=True)
 
-        right_box = mtk.Card(panes, title="Rendered Vector .SVG", padding=8)
+        right_box = mtk.Card(panes, title="Live Design Preview / Vector .SVG", padding=8)
         right_box.pack(side="left", fill="both", expand=True, padx=(6, 0))
         self.canvas_svg = tk.Canvas(right_box.body, bd=0, highlightthickness=0, cursor="fleur")
         self.canvas_svg.pack(fill="both", expand=True)
@@ -4557,7 +4902,7 @@ class IconConverterApp:
         self._redraw_border_color_swatch()
         self._commit_undo_if_changed()
         if trigger_preview and self._source_image is not None:
-            self.refresh_preview()
+            self.update_live_preview(commit_undo=False)
         return rgb
 
     def _choose_border_color(self) -> None:
@@ -4727,12 +5072,14 @@ class IconConverterApp:
 
     def undo(self, *, trigger_preview: bool = True) -> bool:
         """Revert the last studio edit (up to 5 levels) and restore or refresh the preview."""
-        if self._debounce_job is not None:
-            try:
-                self.root.after_cancel(self._debounce_job)
-            except tk.TclError:
-                pass
-            self._debounce_job = None
+        for attr in ("_debounce_job", "_undo_commit_job"):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.root.after_cancel(job)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
 
         self._commit_undo_if_changed()
         if not self._undo_stack:
@@ -4754,7 +5101,7 @@ class IconConverterApp:
                 self._inflight_square_crop = target_entry.config.applied_square_crop
                 self._apply_result(target_entry.cached_result, wrote_files=False)
             elif trigger_preview:
-                self.refresh_preview()
+                self.update_live_preview(commit_undo=False)
         return True
 
     def _toggle_pick_mode(self) -> None:
@@ -4909,7 +5256,7 @@ class IconConverterApp:
         self._log(f"Applied 1:1 square crop ({norm[0]},{norm[1]})..({norm[2]},{norm[3]}) [{side}x{side} px].", "INFO")
         self._commit_undo_if_changed()
         if trigger_preview:
-            self.refresh_preview()
+            self.update_live_preview(commit_undo=False)
         return norm
 
     def reset_square_crop(self, *, trigger_preview: bool = True) -> None:
@@ -4932,7 +5279,7 @@ class IconConverterApp:
             self._log("Reset square crop to full source image.", "INFO")
             self._commit_undo_if_changed()
             if trigger_preview:
-                self.refresh_preview()
+                self.update_live_preview(commit_undo=False)
 
     def _sample_source_median_rgb(self, sx: int, sy: int) -> Tuple[int, int, int]:
         assert self._source_image is not None
@@ -4997,7 +5344,7 @@ class IconConverterApp:
         )
         self._commit_undo_if_changed()
         if trigger_preview:
-            self.refresh_preview()
+            self.update_live_preview(commit_undo=False)
         return pick
 
     def undo_transparency_pick(self) -> None:
@@ -5006,7 +5353,7 @@ class IconConverterApp:
         self._picked_transparencies.pop()
         self._redraw_pick_swatches()
         self._commit_undo_if_changed()
-        self.refresh_preview()
+        self.update_live_preview(commit_undo=False)
 
     def clear_transparency_picks(self) -> None:
         if not self._picked_transparencies:
@@ -5014,7 +5361,7 @@ class IconConverterApp:
         self._picked_transparencies.clear()
         self._redraw_pick_swatches()
         self._commit_undo_if_changed()
-        self.refresh_preview()
+        self.update_live_preview(commit_undo=False)
 
     def _on_swatch_click(self, e: tk.Event) -> None:
         idx = (e.x - 4) // 24
@@ -5022,7 +5369,7 @@ class IconConverterApp:
             self._picked_transparencies.pop(idx)
             self._redraw_pick_swatches()
             self._commit_undo_if_changed()
-            self.refresh_preview()
+            self.update_live_preview(commit_undo=False)
 
     def _redraw_pick_swatches(self) -> None:
         cv = self.canvas_swatches
@@ -5070,7 +5417,13 @@ class IconConverterApp:
                 self.root.after_cancel(self._debounce_job)
             except tk.TclError:
                 pass
-        self._debounce_job = self.root.after(220, self.refresh_preview)
+        self._debounce_job = self.root.after(16, lambda: self.update_live_preview(commit_undo=False))
+        if self._undo_commit_job is not None:
+            try:
+                self.root.after_cancel(self._undo_commit_job)
+            except tk.TclError:
+                pass
+        self._undo_commit_job = self.root.after(450, self._commit_undo_if_changed)
         self._update_undo_ui()
 
     def _browse_input(self) -> None:
@@ -5098,6 +5451,8 @@ class IconConverterApp:
         if isinstance(grabbed, Image.Image):
             self._source_path = None
             self._source_image = grabbed.convert("RGBA")
+            self._source_token += 1
+            self._pipeline_cache.clear()
             self._last_result = None
             self._last_result_square_crop = None
             self._svg_zoom_cache = None
@@ -5115,7 +5470,7 @@ class IconConverterApp:
             self._redraw_pick_swatches()
             self._update_crop_status_ui()
             self._reset_undo_history()
-            self.refresh_preview()
+            self.update_live_preview(commit_undo=False)
         elif isinstance(grabbed, list) and grabbed:
             first = Path(grabbed[0])
             if first.is_file():
@@ -5134,6 +5489,8 @@ class IconConverterApp:
 
         self._source_path = p
         self._source_image = im
+        self._source_token += 1
+        self._pipeline_cache.clear()
         self._last_result = None
         self._last_result_square_crop = None
         self._svg_zoom_cache = None
@@ -5152,7 +5509,7 @@ class IconConverterApp:
         self._reset_undo_history()
         self._log(f"Loaded {p} ({im.width}x{im.height} RGBA).", "INFO")
         if auto_preview:
-            self.refresh_preview()
+            self.update_live_preview(commit_undo=False)
 
     def _gather_options(self) -> Tuple[PrepareOptions, SVGOptions, List[int], bool]:
         bg_label = self.combo_bg.get()
@@ -5201,23 +5558,210 @@ class IconConverterApp:
             tiers = list(ICNS_TIERS)
         return p_opts, s_opts, tiers, bool(self._var_small_sharpen.get())
 
+    def _on_tab_changed(self, tab_title: str) -> None:
+        self._active_tab_title = str(tab_title)
+        if self._active_tab_title == "ICNS Multi-Size Inspector":
+            if (
+                self._source_image is not None
+                and not self._worker_busy
+                and (self._last_result is None or not self._last_result.icns_finalized)
+            ):
+                self._ensure_icns_preview_async()
+            else:
+                self._redraw_icns_strip()
+
+    def _ensure_icns_preview_async(self) -> None:
+        """Lazily build only Stage 4 (12-slot .ICNS) for the inspector tab without running vtracer."""
+        if self._source_image is None or self._worker_busy or self._icns_worker_busy:
+            return
+        p_opts, _s_opts, tiers, sharpen = self._gather_options()
+        tok = self._source_token
+        icns_key = PipelineCache.icns_key_for(tok, p_opts, tiers, sharpen)
+        with self._pipeline_cache._lock:
+            cached = self._pipeline_cache.icns_data if self._pipeline_cache.icns_key == icns_key else None
+        if cached is not None and self._last_result is not None:
+            icns_bytes, insp = cached
+            updated = replace(self._last_result, icns_bytes=icns_bytes, icns_inspection=insp, icns_finalized=True)
+            self._apply_result(updated, wrote_files=False)
+            return
+
+        src_copy = self._source_image.copy()
+        gen = self._job_generation
+        self._icns_worker_busy = True
+        self.status_bar.set_status("Building 12-slot .ICNS preview...")
+        self._redraw_icns_strip()
+
+        def _icns_worker() -> None:
+            try:
+                prep = prepare_master_image(
+                    src_copy,
+                    p_opts,
+                    cache=self._pipeline_cache,
+                    source_token=tok,
+                    include_square_icon=True,
+                )
+                icns_bytes = build_icns_bytes(
+                    prep.square_icon,
+                    enabled_sizes=tiers,
+                    small_icon_sharpen=sharpen,
+                )
+                insp = inspect_icns(icns_bytes)
+                with self._pipeline_cache._lock:
+                    self._pipeline_cache.icns_key = icns_key
+                    self._pipeline_cache.icns_data = (icns_bytes, insp)
+                    self._pipeline_cache.icns_build_count += 1
+                self._ui_queue.put(("icns_done", gen, icns_bytes, insp))
+            except Exception as exc:
+                self._ui_queue.put(("icns_error", gen, exc))
+
+        threading.Thread(target=_icns_worker, daemon=True).start()
+
+    def update_live_preview(self, *, commit_undo: bool = False) -> Optional[ConversionResult]:
+        """Render an instant real-time design preview using cached Stage 1 + Stage 3 (no vtracer wait)."""
+        if self._debounce_job is not None:
+            try:
+                self.root.after_cancel(self._debounce_job)
+            except tk.TclError:
+                pass
+            self._debounce_job = None
+        if commit_undo:
+            if self._undo_commit_job is not None:
+                try:
+                    self.root.after_cancel(self._undo_commit_job)
+                except tk.TclError:
+                    pass
+                self._undo_commit_job = None
+            self._commit_undo_if_changed()
+        if self._source_image is None:
+            return None
+
+        t0 = time.perf_counter()
+        p_opts, s_opts, tiers, sharpen = self._gather_options()
+        tok = self._source_token
+
+        prepared = prepare_master_image(
+            self._source_image,
+            p_opts,
+            cache=self._pipeline_cache,
+            source_token=tok,
+            include_square_icon=False,
+        )
+
+        # Reuse Stage 2 vector trace if available (instant Stage 3 vector clip/border re-wrap!)
+        svg_key = PipelineCache.svg_key_for(tok, p_opts, s_opts)
+        with self._pipeline_cache._lock:
+            cached_svg = self._pipeline_cache.svg_data if self._pipeline_cache.svg_key == svg_key else None
+
+        if cached_svg is not None:
+            base_svg_text, base_svg_rendered, base_paths, grad_count = cached_svg
+            svg_text = apply_svg_rounded_frame(
+                base_svg_text,
+                rounded_corners=prepared.rounded_corners,
+                corner_radius_pct=prepared.corner_radius_pct,
+                rounded_border=prepared.rounded_border,
+                border_width_pct=prepared.border_width_pct,
+                border_color_rgb=prepared.border_color_rgb,
+            )
+            svg_rendered = apply_rounded_corners_and_border(
+                base_svg_rendered,
+                rounded_corners=prepared.rounded_corners,
+                corner_radius_pct=prepared.corner_radius_pct,
+                rounded_border=prepared.rounded_border,
+                border_width_pct=prepared.border_width_pct,
+                border_color_rgb=prepared.border_color_rgb,
+            )
+            psnr_db, sim_pct, _pc, svg_len = compute_fidelity_metrics(prepared.image, svg_rendered, svg_text)
+            path_count = base_paths
+            is_live_preview = False
+        else:
+            svg_text = ""
+            svg_rendered = prepared.image
+            psnr_db = 0.0
+            sim_pct = 0.0
+            path_count = 0
+            svg_len = 0
+            grad_count = 0
+            is_live_preview = True
+
+        icns_key = PipelineCache.icns_key_for(tok, p_opts, tiers, sharpen)
+        with self._pipeline_cache._lock:
+            cached_icns = self._pipeline_cache.icns_data if self._pipeline_cache.icns_key == icns_key else None
+        if cached_icns is not None:
+            icns_bytes, insp = cached_icns
+            icns_finalized = True
+        else:
+            icns_bytes = b""
+            insp = empty_icns_inspection()
+            icns_finalized = False
+
+        res = ConversionResult(
+            source_image=self._source_image,
+            prepared=prepared,
+            svg_text=svg_text,
+            svg_rendered=svg_rendered,
+            psnr_db=psnr_db,
+            similarity_pct=sim_pct,
+            path_count=path_count,
+            svg_bytes=svg_len,
+            icns_bytes=icns_bytes,
+            icns_inspection=insp,
+            elapsed_sec=time.perf_counter() - t0,
+            gradient_count=grad_count,
+            written_files=[],
+            is_live_preview=is_live_preview,
+            icns_finalized=icns_finalized,
+        )
+
+        self._inflight_square_crop = p_opts.square_crop
+        self._apply_result(res, wrote_files=False)
+
+        cur_cfg = self._capture_editor_config()
+        if self._committed_entry is not None and self._committed_entry.config == cur_cfg:
+            self._committed_entry.cached_result = res
+
+        if self._active_tab_title == "ICNS Multi-Size Inspector" and not icns_finalized:
+            self._ensure_icns_preview_async()
+
+        return res
+
     def refresh_preview(self) -> None:
+        """Finalize the full pure-vector .SVG and 12-slot .ICNS preview in the background."""
+        for attr in ("_debounce_job", "_undo_commit_job"):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.root.after_cancel(job)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
         if self._crop_mode_active and self._draft_square_crop is not None:
             self._applied_square_crop = self._draft_square_crop
             self._set_crop_mode(False)
             self._pan_x = 0.0
             self._pan_y = 0.0
         self._commit_undo_if_changed()
-        self._start_worker(write_files=False)
+        already_finalized = self._last_result is not None and not self._last_result.is_live_preview
+        self._start_worker(write_files=False, force_retrace=already_finalized)
+
+    finalize_preview = refresh_preview
 
     def export_outputs(self) -> None:
+        """Finalize the vector .SVG and icon masters, draw the finalized result, and save selected files."""
+        for attr in ("_debounce_job", "_undo_commit_job"):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.root.after_cancel(job)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
         if self._crop_mode_active and self._draft_square_crop is not None:
             self._applied_square_crop = self._draft_square_crop
             self._set_crop_mode(False)
             self._pan_x = 0.0
             self._pan_y = 0.0
         self._commit_undo_if_changed()
-        self._start_worker(write_files=True)
+        self._start_worker(write_files=True, force_retrace=False)
 
     def _ensure_spinner_frames(self) -> Tuple[List[Image.Image], bool, Tuple[int, int, int]]:
         p = mtk.ThemeManager.instance().palette
@@ -5357,7 +5901,7 @@ class IconConverterApp:
         else:
             self._clear_busy_overlays()
 
-    def _start_worker(self, *, write_files: bool) -> None:
+    def _start_worker(self, *, write_files: bool, force_retrace: bool = False) -> None:
         if self._source_image is None:
             mtk.Toast.show(self.root, title="No Image", message="Please choose a picture first.", bootstyle="warning")
             return
@@ -5369,6 +5913,7 @@ class IconConverterApp:
         p_opts, s_opts, tiers, sharpen = self._gather_options()
         self._inflight_square_crop = p_opts.square_crop
         src_copy = self._source_image.copy()
+        src_tok = self._source_token
         out_dir: Optional[Path] = None
         if write_files:
             out_dir = Path(self.entry_out_dir.get().strip() or self._var_out_dir.get())
@@ -5378,7 +5923,7 @@ class IconConverterApp:
         w_icns = bool(self._var_write_icns.get())
         w_ico = bool(self._var_write_ico.get())
         if write_files and not (w_svg or w_icns or w_ico):
-            mtk.Toast.show(self.root, title="No Format Selected", message="Check .svg or .icns first.", bootstyle="warning")
+            mtk.Toast.show(self.root, title="No Format Selected", message="Check .svg, .icns, or .ico first.", bootstyle="warning")
             return
 
         self._job_generation += 1
@@ -5388,7 +5933,7 @@ class IconConverterApp:
 
         self._set_busy(True)
         self.progress.set(5)
-        self.status_bar.set_status("Converting...")
+        self.status_bar.set_status("Finalizing vector .SVG & icons for export..." if write_files else "Finalizing vector .SVG preview...")
 
         def _on_progress(pct: float, msg: str) -> None:
             self._ui_queue.put(("progress", job_gen, pct, msg))
@@ -5407,6 +5952,10 @@ class IconConverterApp:
                     write_icns=w_icns,
                     write_ico=w_ico,
                     progress_cb=_on_progress,
+                    cache=self._pipeline_cache,
+                    source_token=src_tok,
+                    force_retrace=force_retrace,
+                    build_icns=True,
                 )
                 self._ui_queue.put(("done", job_gen, job_cfg, res, write_files))
             except Exception as exc:
@@ -5471,7 +6020,7 @@ class IconConverterApp:
     def _on_root_destroy(self, e: tk.Event) -> None:
         if e.widget is not self.root:
             return
-        for attr in ("_poll_job", "_debounce_job", "_busy_anim_job", "_update_check_job"):
+        for attr in ("_poll_job", "_debounce_job", "_undo_commit_job", "_busy_anim_job", "_update_check_job"):
             job = getattr(self, attr, None)
             if job is not None:
                 try:
@@ -5514,6 +6063,21 @@ class IconConverterApp:
                             self.refresh_preview()
                     continue
                 self._apply_result(res, wf)
+            elif kind == "icns_done":
+                _, job_gen, icns_bytes, insp = item
+                self._icns_worker_busy = False
+                if job_gen == self._job_generation and self._last_result is not None:
+                    updated = replace(
+                        self._last_result,
+                        icns_bytes=icns_bytes,
+                        icns_inspection=insp,
+                        icns_finalized=True,
+                    )
+                    self._apply_result(updated, wrote_files=False)
+            elif kind == "icns_error":
+                _, _job_gen, exc = item
+                self._icns_worker_busy = False
+                self._log(f"ICNS preview failed: {exc}", "WARNING")
             elif kind == "error":
                 _, job_gen, exc = item
                 if self._active_worker_gen == job_gen:
@@ -5551,73 +6115,97 @@ class IconConverterApp:
         self._svg_zoom_cache = None
         self._last_result = res
         self._last_result_square_crop = self._inflight_square_crop
-        self.progress.set(100)
 
-        self.badge_psnr.set_text(
-            f"PSNR: {res.psnr_db:.2f} dB",
-            bootstyle="success" if res.psnr_db >= 29.0 else "warning",
-        )
-        self.badge_sim.set_text(
-            f"Similarity: {res.similarity_pct:.2f}%",
-            bootstyle="success" if res.similarity_pct >= 97.5 else "warning",
-        )
-        if res.gradient_count > 0:
-            self.badge_paths.set_text(f"SVG Paths: {res.path_count:,} + {res.gradient_count} Grads")
-        else:
-            self.badge_paths.set_text(f"SVG Paths: {res.path_count:,}")
-        self.badge_svg_sz.set_text(f"SVG: {_format_bytes(res.svg_bytes)}")
-        self.badge_icns_sz.set_text(f"ICNS: {_format_bytes(len(res.icns_bytes))}")
-        self.badge_slots.set_text(
-            f"ICNS Slots: {len(res.icns_inspection.verified_sizes)}/12",
-            bootstyle="success" if len(res.icns_inspection.verified_sizes) == 12 else "info",
-        )
-
-        # Populate DataTable
-        self.icns_table.clear()
-        for slot in res.icns_inspection.slots:
-            tag = "success" if slot.decoded_ok else "danger"
-            self.icns_table.insert_row(
-                (
-                    slot.ostype,
-                    slot.slot_label,
-                    f"{slot.pixel_size}x{slot.pixel_size}",
-                    slot.encoding,
-                    _format_bytes(slot.byte_length),
-                    "Verified OK" if slot.decoded_ok else "Failed",
-                ),
-                tag=tag,
-            )
-
-        # Populate truncated SVG markup preview so Tkinter Text never lags on multi-MB SVGs
-        max_chars = 24_000
-        if len(res.svg_text) > max_chars:
-            snippet = (
-                res.svg_text[:max_chars]
-                + f"\n\n<!-- ... truncated for preview ({len(res.svg_text):,} total characters) ... -->\n"
+        if res.is_live_preview:
+            self.progress.set(0)
+            self.badge_mode.set_text("Live Design (SVG on Export)", bootstyle="info-subtle")
+            self.badge_psnr.set_text("PSNR: On Export", bootstyle="secondary")
+            self.badge_sim.set_text("Similarity: On Export", bootstyle="secondary")
+            self.badge_paths.set_text("SVG: Ready to Finalize", bootstyle="info-subtle")
+            self.badge_svg_sz.set_text("SVG: --")
+            self.txt_svg.set(
+                "<!-- Live Design Mode: Designing in real time without re-running vtracer on every change.\n"
+                "     Click 'Finalize .SVG' or 'Convert & Save (svg + icons)' once your design is ready\n"
+                "     to trace, render, and export the finalized scalable vector .SVG and icon bundles. -->\n"
             )
         else:
-            snippet = res.svg_text
-        self.txt_svg.set(snippet)
+            self.progress.set(100)
+            self.badge_mode.set_text("Finalized Vector .SVG", bootstyle="success-subtle")
+            self.badge_psnr.set_text(
+                f"PSNR: {res.psnr_db:.2f} dB",
+                bootstyle="success" if res.psnr_db >= 29.0 else "warning",
+            )
+            self.badge_sim.set_text(
+                f"Similarity: {res.similarity_pct:.2f}%",
+                bootstyle="success" if res.similarity_pct >= 97.5 else "warning",
+            )
+            if res.gradient_count > 0:
+                self.badge_paths.set_text(f"SVG Paths: {res.path_count:,} + {res.gradient_count} Grads")
+            else:
+                self.badge_paths.set_text(f"SVG Paths: {res.path_count:,}")
+            self.badge_svg_sz.set_text(f"SVG: {_format_bytes(res.svg_bytes)}")
+
+            # Populate truncated SVG markup preview so Tkinter Text never lags on multi-MB SVGs
+            max_chars = 24_000
+            if len(res.svg_text) > max_chars:
+                snippet = (
+                    res.svg_text[:max_chars]
+                    + f"\n\n<!-- ... truncated for preview ({len(res.svg_text):,} total characters) ... -->\n"
+                )
+            else:
+                snippet = res.svg_text
+            self.txt_svg.set(snippet)
+
+        if res.icns_finalized:
+            self.badge_icns_sz.set_text(f"ICNS: {_format_bytes(len(res.icns_bytes))}")
+            self.badge_slots.set_text(
+                f"ICNS Slots: {len(res.icns_inspection.verified_sizes)}/12",
+                bootstyle="success" if len(res.icns_inspection.verified_sizes) == 12 else "info",
+            )
+            self.icns_table.clear()
+            for slot in res.icns_inspection.slots:
+                tag = "success" if slot.decoded_ok else "danger"
+                self.icns_table.insert_row(
+                    (
+                        slot.ostype,
+                        slot.slot_label,
+                        f"{slot.pixel_size}x{slot.pixel_size}",
+                        slot.encoding,
+                        _format_bytes(slot.byte_length),
+                        "Verified OK" if slot.decoded_ok else "Failed",
+                    ),
+                    tag=tag,
+                )
+        else:
+            self.badge_icns_sz.set_text("ICNS: On Export")
+            self.badge_slots.set_text("ICNS: Lazy", bootstyle="secondary")
+            self.icns_table.clear()
 
         self._redraw_compare_canvases()
         self._redraw_icns_strip()
 
-        msg = (
-            f"Done in {res.elapsed_sec:.2f}s — PSNR {res.psnr_db:.2f} dB, "
-            f"Similarity {res.similarity_pct:.2f}%, {len(res.icns_inspection.verified_sizes)} verified ICNS slots"
-        )
-        self.status_bar.set_status(msg)
-        if wrote_files and res.written_files:
-            names = ", ".join(p.name for p in res.written_files)
-            self._log(f"Saved {names} ({msg})", "SUCCESS")
-            mtk.Toast.show(
-                self.root,
-                title="Saved Successfully",
-                message=f"Wrote: {names}",
-                bootstyle="success",
+        if res.is_live_preview:
+            ms = res.elapsed_sec * 1000.0
+            self.status_bar.set_status(
+                f"Live design preview ({ms:.0f} ms) — click Convert & Save to finalize .SVG & icons"
             )
         else:
-            self._log(f"Preview updated ({msg})", "INFO")
+            msg = (
+                f"Finalized in {res.elapsed_sec:.2f}s — PSNR {res.psnr_db:.2f} dB, "
+                f"Similarity {res.similarity_pct:.2f}%, {len(res.icns_inspection.verified_sizes)} verified ICNS slots"
+            )
+            self.status_bar.set_status(msg)
+            if wrote_files and res.written_files:
+                names = ", ".join(p.name for p in res.written_files)
+                self._log(f"Saved {names} ({msg})", "SUCCESS")
+                mtk.Toast.show(
+                    self.root,
+                    title="Saved Successfully",
+                    message=f"Wrote: {names}",
+                    bootstyle="success",
+                )
+            else:
+                self._log(f"Finalized preview ({msg})", "INFO")
 
         if self._pending_refresh:
             self._pending_refresh = False
@@ -5764,6 +6352,8 @@ class IconConverterApp:
 
     def _get_svg_display_image(self, scale: float) -> Image.Image:
         assert self._last_result is not None
+        if self._last_result.is_live_preview or not self._last_result.svg_text:
+            return self._last_result.svg_rendered
         bw, bh = self._last_result.prepared.image.size
         if scale <= 1.05:
             return self._last_result.svg_rendered
@@ -6069,7 +6659,7 @@ class IconConverterApp:
         cv.delete("all")
         self._icns_tk_refs.clear()
 
-        if self._last_result is None:
+        if self._last_result is None or not self._last_result.icns_finalized:
             badge_48 = render_brand_squircle_badge(48)
             tx = 20
             if badge_48 is not None:
@@ -6077,10 +6667,15 @@ class IconConverterApp:
                 self._icns_tk_refs.append(photo_b)
                 cv.create_image(36, 40, image=photo_b, anchor="center", tags=("brand_welcome",))
                 tx = 72
+            msg_icns = (
+                "Building 12-slot .ICNS preview..."
+                if self._icns_worker_busy
+                else "Open this tab, click Finalize .SVG, or Convert & Save to inspect all 12 decoded .ICNS slots."
+            )
             cv.create_text(
                 tx,
                 40,
-                text="Run preview to inspect decoded ICNS sizes (16x16 through 1024x1024 @2x Retina).",
+                text=msg_icns,
                 fill=p.fg_muted,
                 anchor="w",
             )

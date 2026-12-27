@@ -166,7 +166,8 @@ def test_modernttk_gui_startup_and_export(tmp_path: Path) -> None:
             time.sleep(0.03)
 
         assert app._last_result is not None
-        assert len(app._last_result.icns_inspection.verified_sizes) == 12
+        assert app._last_result.is_live_preview is True
+        assert app._last_result.icns_finalized is False
         assert app.btn_browse_out_dir.winfo_ismapped() == 1
         assert app.btn_browse_out_dir.winfo_width() >= app.btn_browse_out_dir.winfo_reqwidth() - 2
         assert (
@@ -178,7 +179,7 @@ def test_modernttk_gui_startup_and_export(tmp_path: Path) -> None:
         app._toggle_light_dark()
         app.root.update()
 
-        # Trigger export into tmp_path
+        # Trigger finalize & export into tmp_path
         app._var_out_dir.set(str(tmp_path / "gui_out"))
         app._var_stem.set("gui_exported")
         app.export_outputs()
@@ -189,6 +190,8 @@ def test_modernttk_gui_startup_and_export(tmp_path: Path) -> None:
                 break
             time.sleep(0.03)
 
+        assert app._last_result.is_live_preview is False
+        assert len(app._last_result.icns_inspection.verified_sizes) == 12
         assert (tmp_path / "gui_out" / "gui_exported.svg").is_file()
         assert (tmp_path / "gui_out" / "gui_exported.icns").is_file()
     finally:
@@ -436,6 +439,15 @@ try:
         time.sleep(0.02)
 
     assert app._last_result is not None
+    app.finalize_preview()
+    for _ in range(200):
+        app.drain_ui_queue()
+        app.root.update()
+        if not app._worker_busy and not app._last_result.is_live_preview:
+            break
+        time.sleep(0.02)
+
+    assert app._last_result.is_live_preview is False
     app._on_zoom_changed("400%")
     app.root.update()
     assert app._svg_zoom_cache is not None
@@ -1271,12 +1283,14 @@ def test_app_brand_icons_and_svg_loaded() -> None:
     assert loaded_from_icns.size == (1024, 1024)
 
     script = """
+import sys
 import icon_converter as ic
 
 app = ic.IconConverterApp(themename="fluent_dark")
 try:
     app.root.update()
-    assert app.root.state() == "zoomed"
+    if sys.platform == "win32":
+        assert app.root.state() == "zoomed"
     assert app._var_write_svg.get() is True
     assert app._var_write_icns.get() is True
     assert app._var_write_ico.get() is True
@@ -1284,7 +1298,8 @@ try:
     app.root.geometry("1120x740")
     app.root.update()
     assert len(app._app_icon_photos) == 6
-    assert hasattr(app, "_win32_hicons") and all(app._win32_hicons)
+    if sys.platform == "win32":
+        assert hasattr(app, "_win32_hicons") and all(app._win32_hicons)
     assert app._header_logo_photo is not None
     assert len(app.canvas_app_logo.find_withtag("header_logo")) == 1
     assert len(app.canvas_orig.find_withtag("brand_welcome")) >= 2
@@ -1396,8 +1411,8 @@ def test_version_1_0_0_ensure_icons_dir_and_github_inplace_updater(tmp_path: Pat
     import json
     from unittest.mock import MagicMock, patch
 
-    # 1. Version 1.0.3 & --version CLI flag
-    assert ic.__version__ == "1.0.3"
+    # 1. Version 1.0.4 & --version CLI flag
+    assert ic.__version__ == "1.0.4"
     ver_proc = subprocess.run(
         [sys.executable, str(REPO_ROOT / "icon_converter.py"), "--version"],
         cwd=str(REPO_ROOT),
@@ -1406,7 +1421,7 @@ def test_version_1_0_0_ensure_icons_dir_and_github_inplace_updater(tmp_path: Pat
         timeout=15,
     )
     assert ver_proc.returncode == 0
-    assert "Iconverter v1.0.3" in ver_proc.stdout
+    assert "Iconverter v1.0.4" in ver_proc.stdout
 
     # 2. First-run `icons` folder creation & brand asset seeding
     fresh_install_dir = tmp_path / "fresh_app_dir"
@@ -1665,6 +1680,144 @@ try:
     _wait_idle()
     assert app._var_rounded_corners.get() is False
     assert 'id="svg-rounded-clip"' not in app._last_result.svg_text
+finally:
+    app.root.destroy()
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+
+def test_realtime_live_design_stage_cache_and_finalize_on_export(tmp_path: Path) -> None:
+    """Verify real-time live design preview (zero vtracer wait), 4-stage cache reuse, lazy ICNS, and finalize-on-export."""
+    src_path = tmp_path / "realtime_sample.png"
+    src = Image.new("RGBA", (240, 240), (28, 92, 205, 255))
+    draw = ImageDraw.Draw(src)
+    draw.rounded_rectangle([40, 40, 200, 200], radius=24, fill=(244, 248, 255, 255))
+    draw.ellipse([76, 76, 164, 164], fill=(245, 158, 11, 255))
+    src.save(src_path)
+
+    # 1. PipelineCache unit check: framing/border/color changes reuse Stage 2 SVG trace without re-running vtracer
+    cache = ic.PipelineCache()
+    r1 = ic.run_conversion(
+        src,
+        prepare_opts=ic.PrepareOptions(bg_mode="faithful", rounded_corners=True, corner_radius_pct=16.0),
+        svg_opts=ic.SVG_PRESETS["compact"][1],
+        cache=cache,
+        source_token=1,
+    )
+    assert cache.svg_trace_count == 1
+    assert cache.icns_build_count == 1
+    assert '<clipPath id="svg-rounded-clip">' in r1.svg_text
+
+    r2 = ic.run_conversion(
+        src,
+        prepare_opts=ic.PrepareOptions(
+            bg_mode="faithful",
+            rounded_corners=True,
+            corner_radius_pct=28.0,
+            rounded_border=True,
+            border_width_pct=5.0,
+            border_color_rgb=(236, 72, 153),
+        ),
+        svg_opts=ic.SVG_PRESETS["compact"][1],
+        cache=cache,
+        source_token=1,
+    )
+    # Zero additional vtracer calls even though radius, border, and color changed!
+    assert cache.svg_trace_count == 1
+    assert cache.icns_build_count == 2
+    assert 'id="svg-rounded-border"' in r2.svg_text
+    assert 'stroke="#EC4899"' in r2.svg_text
+
+    # 2. GUI real-time design workflow: instant live updates -> lazy ICNS tab -> finalize & draw on export
+    out_dir = tmp_path / "rt_export"
+    script = f"""
+import time
+from pathlib import Path
+import icon_converter as ic
+
+app = ic.IconConverterApp(initial_image=Path({str(src_path)!r}), themename="fluent_dark")
+try:
+    app.root.update()
+    # Initial load renders instant live preview with zero vtracer traces and zero ICNS builds
+    assert app._last_result is not None
+    assert app._last_result.is_live_preview is True
+    assert app._last_result.icns_finalized is False
+    assert app._worker_busy is False
+    assert app._pipeline_cache.svg_trace_count == 0
+    assert app._pipeline_cache.icns_build_count == 0
+
+    # Multiple live design tweaks (rounded corners, radius slider, border toggle, width, custom color) run in real time!
+    t0 = time.perf_counter()
+    app._var_rounded_corners.set(True)
+    for rad in (12, 18, 24, 30):
+        app.slider_corner_radius.set(rad, notify=False)
+        app.update_live_preview(commit_undo=False)
+    app._var_rounded_border.set(True)
+    app.slider_border_width.set(6, notify=False)
+    app.set_border_color("#10B981", trigger_preview=True)
+    live_elapsed = time.perf_counter() - t0
+    assert live_elapsed < 1.0, f"Live design updates too slow: {{live_elapsed:.3f}}s"
+    assert app._pipeline_cache.svg_trace_count == 0
+    assert app._pipeline_cache.icns_build_count == 0
+    assert app._last_result.is_live_preview is True
+    assert app._last_result.prepared.image.getpixel((0, 0))[3] == 0
+
+    # Switching to ICNS Multi-Size Inspector lazily builds only Stage 4 (no vtracer!)
+    app._on_tab_changed("ICNS Multi-Size Inspector")
+    for _ in range(150):
+        app.drain_ui_queue()
+        app.root.update()
+        if app._last_result.icns_finalized and not app._icns_worker_busy:
+            break
+        time.sleep(0.02)
+    assert app._last_result.icns_finalized is True
+    assert len(app._last_result.icns_inspection.verified_sizes) == 12
+    assert app._pipeline_cache.svg_trace_count == 0
+    assert app._pipeline_cache.icns_build_count == 1
+
+    # Finishing design and clicking Convert & Save finalizes & draws pure-vector .SVG and writes files
+    app._var_out_dir.set({str(out_dir)!r})
+    app._var_stem.set("final_icon")
+    app.export_outputs()
+    for _ in range(250):
+        app.drain_ui_queue()
+        app.root.update()
+        if not app._worker_busy and not app._last_result.is_live_preview:
+            break
+        time.sleep(0.02)
+
+    assert app._last_result.is_live_preview is False
+    assert app._pipeline_cache.svg_trace_count == 1
+    assert app._pipeline_cache.icns_build_count == 1  # Reused cached Stage 4 ICNS!
+    assert '<clipPath id="svg-rounded-clip">' in app._last_result.svg_text
+    assert 'stroke="#10B981"' in app._last_result.svg_text
+    assert (Path({str(out_dir)!r}) / "final_icon.svg").is_file()
+    assert (Path({str(out_dir)!r}) / "final_icon.icns").is_file()
+    assert (Path({str(out_dir)!r}) / "final_icon.ico").is_file()
+
+    # Changing border color after finalization re-wraps vector SVG in real time & re-exports with ZERO vtracer re-run
+    app.set_border_color("#F97316", trigger_preview=True)
+    assert app._last_result.is_live_preview is False
+    assert 'stroke="#F97316"' in app._last_result.svg_text
+    assert app._pipeline_cache.svg_trace_count == 1
+
+    app._var_stem.set("final_icon_orange")
+    app.export_outputs()
+    for _ in range(200):
+        app.drain_ui_queue()
+        app.root.update()
+        if not app._worker_busy and (Path({str(out_dir)!r}) / "final_icon_orange.svg").is_file():
+            break
+        time.sleep(0.02)
+    assert app._pipeline_cache.svg_trace_count == 1
+    assert 'stroke="#F97316"' in (Path({str(out_dir)!r}) / "final_icon_orange.svg").read_text(encoding="utf-8")
 finally:
     app.root.destroy()
 """
