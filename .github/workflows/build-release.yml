@@ -115,7 +115,7 @@ jobs:
           Get-ChildItem release-artifacts
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: iconverter-windows-x64
           path: release-artifacts/*
@@ -179,7 +179,7 @@ jobs:
           ls -lh release-artifacts
 
       - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: iconverter-macos-${{ matrix.arch }}
           path: release-artifacts/*.dmg
@@ -311,7 +311,7 @@ jobs:
           ls -lh release-artifacts
 
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: iconverter-linux-x86_64
           path: release-artifacts/*
